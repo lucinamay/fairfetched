@@ -6,14 +6,17 @@ pytest.importorskip("scipy")
 
 from scipy.spatial.distance import pdist
 
-from fairfetched.prep.rough_expr import (
+from fairfetched.prep.sar_expr import (
     Metric,
     _combined_distance,
     _dispersion,
     _rogi,
     _unit_distance,
+    activity_cliff,
+    modi,
     replicate_variance,
     roughness,
+    sali,
 )
 
 # Graff et al. 2023 (arXiv 2305.08238), Figure 2C/D legends: d -> (ROGI, ROGI-XD)
@@ -184,6 +187,66 @@ class TestRoughness:
     def test_raises_above_max_rows_and_suggests_sample(self, df):
         with pytest.raises(ValueError, match=r"df\.sample\(50"):
             df.select(roughness("y", X=X_COLS, max_rows=50))
+
+
+@pytest.fixture
+def landscape() -> pl.DataFrame:
+    """Expected values below computed by hand from these Tanimoto distances:
+    d(A, B) = 1/3, d(A, C) = 1, d(B, C) = 3/4, D a replicate of A (d = 0)."""
+    return pl.DataFrame(
+        {
+            "fp": pl.Series(
+                [[1, 1, 0, 0], [1, 1, 1, 0], [0, 0, 1, 1], [1, 1, 0, 0]],
+                dtype=pl.Array(pl.UInt8, 4),
+            ),
+            "y": [5.0, 7.0, 6.0, 5.5],
+            "cls": [0, 0, 0, 1],
+        }
+    )
+
+
+class TestSali:
+    def test_max_over_pairs_skipping_replicates(self, landscape):
+        # A: max(2 / (1/3), 1/1); B: max(6, 1 / (3/4), 1.5 / (1/3)); C: 1 / (3/4); D: 4.5
+        out = landscape.select(s=sali("y", X={"fp": "tanimoto"}))["s"]
+        assert out.to_list() == pytest.approx([6.0, 6.0, 4 / 3, 4.5])
+
+    def test_null_when_only_replicates(self, landscape):
+        out = landscape.filter(pl.col("y").is_in([5.0, 5.5])).select(
+            sali("y", X={"fp": "tanimoto"})
+        )
+        assert out.to_series().to_list() == [None, None]
+
+
+class TestActivityCliff:
+    @pytest.mark.parametrize(
+        ("min_delta", "expected"),
+        [(1.5, [True, True, False, True]), (1.6, [True, True, False, False])],
+        ids=["delta_at_threshold", "delta_below_threshold"],
+    )
+    def test_pairs_within_distance_and_delta(self, landscape, min_delta, expected):
+        # within d <= 0.4: A-B (|dy| = 2) and B-D (|dy| = 1.5); A-D is a replicate
+        out = landscape.select(
+            activity_cliff(
+                "y", X={"fp": "tanimoto"}, max_distance=0.4, min_delta=min_delta
+            )
+        )
+        assert out.to_series().to_list() == expected
+
+
+class TestModi:
+    def test_class_mean_of_same_class_nearest_neighbours(self, landscape):
+        # nearest: A -> D, B -> A (tie with D, first), C -> B, D -> A
+        # class 0: A no, B yes, C yes -> 2/3; class 1: D no -> 0; MODI = 1/3
+        # (a mean over rows instead of classes gives 1/2)
+        out = landscape.select(m=modi("cls", X={"fp": "tanimoto"}))
+        assert out.schema == {"m": pl.Float64}
+        assert out.item() == pytest.approx(1 / 3)
+
+    def test_raises_on_null_y(self, landscape):
+        nulled = landscape.with_columns(cls=pl.Series([None, 0, 1, 1]))
+        with pytest.raises(ValueError, match="`y` contains 1 nulls"):
+            nulled.select(modi("cls", X={"fp": "tanimoto"}))
 
 
 class TestReplicateVariance:

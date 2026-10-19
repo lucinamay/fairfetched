@@ -102,3 +102,53 @@ class TestGroups:
         df = pl.DataFrame({"smiles": SMILES[:3] + [None]})
         with pytest.raises(ValueError, match="null"):
             df.select(groups("smiles", splitter="murcko_scaffold"))
+
+
+class TestMergeClusters:
+    def test_chained_kmeans_merges_back_to_blobs(self):
+        """Oracle by construction: three blobs 10 apart, over-clustered into 6."""
+        from fairfetched.prep.cluster_expr import merge_clusters
+
+        rng = np.random.default_rng(0)
+        blob = np.repeat(np.arange(3), 20)
+        X = blob[:, None] * 10.0 + rng.normal(0, 1, (60, 2))
+        df = pl.DataFrame({"x": X, "blob": blob})
+        out = df.with_columns(
+            c=cluster("x", method="kmeans", n_clusters=6, random_state=0)
+        ).with_columns(m=pl.col("c").pipe(merge_clusters, "x", n_clusters=3))
+
+        assert out["c"].n_unique() == 6
+        assert out["m"].dtype == pl.Int32
+        assert out.select("m", "blob").unique().height == out["m"].n_unique() == 3
+
+
+class TestSilhouette:
+    def test_matches_sklearn_jaccard_on_bits(self, df):
+        """Oracle: sklearn's own jaccard silhouette; tanimoto is jaccard on bool."""
+        from sklearn.metrics import silhouette_score
+
+        from fairfetched.prep.cluster_expr import silhouette
+
+        labels = np.arange(df.height) % 3
+        expected = silhouette_score(
+            df["fp"].to_numpy().astype(bool), labels, metric="jaccard"
+        )
+        out = df.with_columns(c=labels).select(s=silhouette("c", X={"fp": "tanimoto"}))
+        assert out["s"].item() == pytest.approx(expected)
+
+    def test_valid_per_group(self, df):
+        from fairfetched.prep.cluster_expr import silhouette
+
+        out = (
+            df.with_columns(c=np.arange(df.height) % 3)
+            .group_by("active")
+            .agg(s=silhouette("c", X={"fp": "tanimoto"}))
+        )
+        assert out.height == 2 and out["s"].is_between(-1, 1).all()
+
+    def test_null_labels_raise(self, df):
+        from fairfetched.prep.cluster_expr import silhouette
+
+        d = df.with_columns(c=pl.Series([None] + [0, 1] * 29 + [0], dtype=pl.Int32))
+        with pytest.raises(ValueError, match="`labels` contains 1 nulls"):
+            d.select(silhouette("c", X={"fp": "tanimoto"}))

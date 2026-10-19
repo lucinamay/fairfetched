@@ -4,11 +4,14 @@ from typing import Literal
 
 import polars as pl
 
+from fairfetched.prep.sar_expr import Metric, _validated_distance
+
 SplitMethod = Literal["sklearn", "tricarico"]
 Partition = pl.Enum(["train", "valid", "test"])
 _GROUPS = "groups"
 _X = "X"
 _OUT = "__out__"
+_SPLIT = "__split__"
 Records = str | pl.Expr | tuple[str | pl.Expr, str | pl.Expr]
 
 
@@ -144,6 +147,59 @@ def holdout(
     )
 
 
+def split_distance(
+    split: str | pl.Expr,
+    *,
+    X: dict[str, Metric],
+    weights: dict[str, float] | None = None,
+    max_rows: int = 10_000,
+) -> pl.Expr:
+    """Distance from each row to its nearest row in another split (pl.Float64,
+    0..1). Wraps `nanoom.eval.nearest_neighbour_distances` on the distance of
+    `roughness`, with the same `X`, `weights` and `max_rows` (extras:
+    ``fairfetched[split]``, ``fairfetched[sar]``).
+
+    split: fold or partition per row, e.g. `kfold()` or `holdout()` output.
+
+    Small values mark rows with a near-duplicate across the split (leakage);
+    a split whose test rows sit as close as its training rows tests
+    interpolation only. Call at frame level, as `kfold`, then aggregate:
+
+    >>> df.with_columns(nn=split_distance("split", X={"fp": "tanimoto"})).group_by(
+    ...     "split"
+    ... ).agg(median=pl.col("nn").median(), leak=(pl.col("nn") < 0.2).mean())  # doctest: +SKIP
+
+    Raises on null `split` (filter discarded `holdout` rows first), on fewer
+    than 2 distinct splits, and as `roughness` on `X`.
+    """
+    return pl.struct(_as_expr(split).alias(_SPLIT), *X).map_batches(
+        partial(
+            _struct_to_split_distance, metrics=X, weights=weights, max_rows=max_rows
+        ),
+        return_dtype=pl.Float64,
+    )
+
+
+def _struct_to_split_distance(
+    s: pl.Series,
+    metrics: dict[str, Metric],
+    weights: dict[str, float] | None,
+    max_rows: int,
+) -> pl.Series:
+    """`map_batches` worker: struct{split, *X} -> `_validated_distance` ->
+    `nearest_neighbour_distances`."""
+    from nanoom.eval import nearest_neighbour_distances
+    from scipy.spatial.distance import squareform
+
+    df = s.struct.unnest()
+    split = df.get_column(_SPLIT)
+    if n := split.null_count():
+        raise ValueError(f"`split` contains {n} nulls")
+    d = squareform(_validated_distance(df, metrics, weights, max_rows))
+    nn = nearest_neighbour_distances(d, split.to_physical().to_numpy(), "precomputed")
+    return pl.Series(s.name, nn)
+
+
 def splitters() -> pl.DataFrame:
     """The chemsplit registry, one row per splitter (`id`, `family`, `strictness`,
     `group_forming`, `requires_labels`, `requires_dates`, ...); `group_forming`
@@ -235,4 +291,4 @@ def _struct_to_partition(
     return _unique_apply(s, fn)
 
 
-__all__ = ["Partition", "holdout", "kfold", "splitters"]
+__all__ = ["Partition", "holdout", "kfold", "split_distance", "splitters"]
