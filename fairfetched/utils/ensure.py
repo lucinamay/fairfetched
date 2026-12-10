@@ -34,7 +34,7 @@ def check_disk_space(directory: Path, nbytes: int, what: str) -> None:
         )
 
 
-def _append_to_part(url: str, part: Path) -> int:
+def _download_into_part(url: str, part: Path) -> int:
     """Download ``url`` into ``part``, continuing after the bytes already in it when the
     server honours ``Range``; return the full size the server announced (0 if unknown)."""
     have = part.stat().st_size if part.exists() else 0
@@ -95,7 +95,7 @@ def ensure_url(
     while True:
         attempt += 1
         try:
-            total = _append_to_part(url, part)
+            total = _download_into_part(url, part)
         except urllib.error.HTTPError as e:
             if e.code != 416:  # 416: .part already is the whole file; refetch it
                 raise
