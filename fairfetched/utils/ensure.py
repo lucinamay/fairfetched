@@ -63,7 +63,9 @@ def _download_into_part(url: str, part: Path) -> int:
                     desc=f"downloading {url.split('/')[-1]}",
                 )
             )
-    return remaining + (have if resume else 0) if remaining else 0
+    if not remaining:
+        return 0
+    return remaining + (have if resume else 0)
 
 
 def ensure_url(
