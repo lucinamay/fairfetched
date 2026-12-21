@@ -2,7 +2,11 @@
 
 import errno
 import tempfile
+import urllib.error
+from email.message import Message
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from unittest.mock import Mock, patch
 
 import pytest
@@ -98,20 +102,21 @@ def test_ensure_url_rejects_truncated_response_without_replacing_existing_file(
     target_path = temp_dir / "file.txt"
     target_path.write_bytes(b"complete old content")
 
-    mock_resp = Mock()
-    mock_resp.read = Mock(side_effect=[b"short", b""])
-    mock_resp.getheader = Mock(return_value="6")
-    mock_resp.__enter__ = Mock(return_value=mock_resp)
-    mock_resp.__exit__ = Mock(return_value=None)
+    def truncated_response(_req):
+        mock_resp = Mock()
+        mock_resp.read = Mock(side_effect=[b"short", b""])
+        mock_resp.getheader = Mock(return_value="6")
+        mock_resp.__enter__ = Mock(return_value=mock_resp)
+        mock_resp.__exit__ = Mock(return_value=None)
+        return mock_resp
 
     with (
-        patch("urllib.request.urlopen", return_value=mock_resp),
+        patch("urllib.request.urlopen", side_effect=truncated_response),
         pytest.raises(OSError, match="ended after 5 bytes; expected 6 bytes"),
     ):
-        ensure_url("http://example.com/file.txt", target_path, force=True)
+        ensure_url("http://example.com/file.txt", target_path, force=True, retries=0)
 
     assert target_path.read_bytes() == b"complete old content"
-    assert not target_path.with_name("file.txt.part").exists()
 
 
 def test_ensure_url_handles_chunked_response(temp_dir):
@@ -164,6 +169,128 @@ def test_ensure_url_with_string_path(temp_dir):
     # Verify it works with string paths
     assert Path(result).exists()
     assert Path(result).read_bytes() == test_content
+
+
+class TestResume:
+    """Local HTTP server serving 100 B; each entry of ``drops`` is the number of bytes
+    the next response sends before the connection is closed (None: send everything)."""
+
+    payload = bytes(range(100))
+
+    @pytest.fixture
+    def serve(self):
+        servers = []
+
+        def start(drops: list[int | None], honour_range: bool = True):
+            payload = self.payload
+            ranges: list[str | None] = []
+
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    ranges.append(self.headers.get("Range"))
+                    start = 0
+                    if honour_range and ranges[-1]:
+                        start = int(ranges[-1].removeprefix("bytes=").rstrip("-"))
+                    body = payload[start:]
+                    self.send_response(206 if start else 200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    drop = drops.pop(0) if drops else None
+                    self.wfile.write(body if drop is None else body[:drop])
+                    self.close_connection = True
+
+                def log_message(self, format, *args):
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            Thread(target=server.serve_forever, daemon=True).start()
+            servers.append(server)
+            return f"http://127.0.0.1:{server.server_port}/f.bin", ranges
+
+        yield start
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+
+    def test_retry_continues_after_received_bytes(self, serve, temp_dir):
+        url, ranges = serve([40])
+        path = ensure_url(url, temp_dir / "f.bin", retries=1, backoff=0)
+        assert path.read_bytes() == self.payload
+        assert ranges == [None, "bytes=40-"]
+        assert not path.with_name("f.bin.part").exists()
+
+    def test_failed_call_keeps_part_and_next_call_resumes(self, serve, temp_dir):
+        url, ranges = serve([40, 30])
+        target = temp_dir / "f.bin"
+        with pytest.raises(OSError, match="ended after 70 bytes; expected 100 bytes"):
+            ensure_url(url, target, retries=1, backoff=0)
+        assert not target.exists()
+        assert target.with_name("f.bin.part").stat().st_size == 70
+        ensure_url(url, target, retries=0)
+        assert target.read_bytes() == self.payload
+        assert ranges[-1] == "bytes=70-"
+
+    def test_restarts_when_server_ignores_range(self, serve, temp_dir):
+        url, _ = serve([], honour_range=False)
+        target = temp_dir / "f.bin"
+        target.with_name("f.bin.part").write_bytes(b"stale")
+        assert ensure_url(url, target).read_bytes() == self.payload
+
+    def test_force_discards_part(self, serve, temp_dir):
+        url, ranges = serve([])
+        target = temp_dir / "f.bin"
+        target.with_name("f.bin.part").write_bytes(b"stale")
+        ensure_url(url, target, force=True)
+        assert ranges == [None]
+        assert target.read_bytes() == self.payload
+
+
+class TestConnectFailure:
+    """urlopen itself fails (no server socket needed)."""
+
+    @staticmethod
+    def _ok_response(content: bytes):
+        resp = Mock()
+        resp.read = Mock(side_effect=[content, b""])
+        resp.getheader = Mock(return_value=str(len(content)))
+        resp.__enter__ = Mock(return_value=resp)
+        resp.__exit__ = Mock(return_value=None)
+        return resp
+
+    def test_refused_connection_is_retried_after_backoff(self, temp_dir):
+        refused = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+        with (
+            patch(
+                "urllib.request.urlopen",
+                side_effect=[refused, self._ok_response(b"abc")],
+            ),
+            patch("fairfetched.utils.ensure.time.sleep") as sleep,
+        ):
+            path = ensure_url("http://example.com/f.bin", temp_dir / "f.bin")
+        assert path.read_bytes() == b"abc"
+        sleep.assert_called_once_with(5.0)
+
+    def test_gives_up_after_retries(self, temp_dir):
+        refused = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+        with (
+            patch("urllib.request.urlopen", side_effect=refused) as urlopen,
+            pytest.raises(urllib.error.URLError),
+        ):
+            ensure_url(
+                "http://example.com/f.bin", temp_dir / "f.bin", retries=2, backoff=0
+            )
+        assert urlopen.call_count == 3
+
+    def test_http_404_is_not_retried(self, temp_dir):
+        not_found = urllib.error.HTTPError(
+            "http://example.com/f.bin", 404, "nf", Message(), None
+        )
+        with (
+            patch("urllib.request.urlopen", side_effect=not_found) as urlopen,
+            pytest.raises(urllib.error.HTTPError),
+        ):
+            ensure_url("http://example.com/f.bin", temp_dir / "f.bin", backoff=0)
+        assert urlopen.call_count == 1
 
 
 class TestDiskSpace:

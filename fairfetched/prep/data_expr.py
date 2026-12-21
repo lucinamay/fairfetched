@@ -7,7 +7,6 @@ Rows are flagged, not dropped; a null input gives False, except in `is_not_in`.
 
 TODO: `DataExpr` namespace (`pl.api.register_lazyframe_namespace("data")`), so
 the frame-level flags read `lf.data.flag_unit_annotation_errors(...)`.
-TODO: move `split_expr.kfold` here once the module shape settles.
 """
 
 import re

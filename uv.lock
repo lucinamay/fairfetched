@@ -803,7 +803,7 @@ wheels = [
 
 [[package]]
 name = "fairfetched"
-version = "0.1.0a20261015"
+version = "0.1.0a20261019"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
@@ -832,7 +832,7 @@ dev = [
 rdkit = [
     { name = "rdkit" },
 ]
-rough = [
+sar = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
@@ -859,7 +859,7 @@ capricho = [
 ]
 dev = [
     { name = "chembl-structure-pipeline" },
-    { name = "fairfetched", extra = ["rough", "split"] },
+    { name = "fairfetched", extra = ["sar", "split"] },
     { name = "fastexcel" },
     { name = "marimo" },
     { name = "papyrus-structure-pipeline" },
@@ -877,7 +877,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=1.5.5" },
     { name = "fairfetched", extras = ["adrecs"], marker = "extra == 'dev'", editable = "." },
     { name = "fairfetched", extras = ["rdkit"], marker = "extra == 'standardise'", editable = "." },
-    { name = "fairfetched", extras = ["rough"], marker = "extra == 'dev'", editable = "." },
+    { name = "fairfetched", extras = ["sar"], marker = "extra == 'dev'", editable = "." },
     { name = "fairfetched", extras = ["split"], marker = "extra == 'dev'", editable = "." },
     { name = "fairfetched", extras = ["standardise"], marker = "extra == 'dev'", editable = "." },
     { name = "fairfetched", extras = ["toxcast"], marker = "extra == 'dev'", editable = "." },
@@ -892,16 +892,16 @@ requires-dist = [
     { name = "rdkit", marker = "extra == 'rdkit'", specifier = ">=2025.9.6" },
     { name = "rich", marker = "extra == 'track'", specifier = ">=14.3.3" },
     { name = "rust-just", marker = "extra == 'dev'", specifier = ">=1.46.0" },
-    { name = "scipy", marker = "extra == 'rough'", specifier = ">=1.6" },
+    { name = "scipy", marker = "extra == 'sar'", specifier = ">=1.6" },
     { name = "sqlalchemy", marker = "extra == 'dev'", specifier = ">=2.0.46" },
 ]
-provides-extras = ["track", "adrecs", "toxcast", "rdkit", "standardise", "split", "rough", "dev"]
+provides-extras = ["track", "adrecs", "toxcast", "rdkit", "standardise", "split", "sar", "dev"]
 
 [package.metadata.requires-dev]
 capricho = [{ name = "capricho", specifier = ">=1.0.4" }]
 dev = [
     { name = "chembl-structure-pipeline", specifier = ">=1.2.4" },
-    { name = "fairfetched", extras = ["rough"], editable = "." },
+    { name = "fairfetched", extras = ["sar"], editable = "." },
     { name = "fairfetched", extras = ["split"], editable = "." },
     { name = "fastexcel", specifier = ">=0.12" },
     { name = "marimo", specifier = ">=0.25.1" },

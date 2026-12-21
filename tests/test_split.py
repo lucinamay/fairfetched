@@ -198,6 +198,52 @@ class TestHoldout:
             )
 
 
+class TestSplitDistance:
+    @pytest.fixture
+    def bits(self) -> pl.DataFrame:
+        rng = np.random.default_rng(1)
+        return pl.DataFrame(
+            {
+                "fp": rng.integers(0, 2, (30, 16)).astype(np.uint8),
+                "split": pl.Series(
+                    rng.choice(["train", "test"], 30), dtype=pl.Enum(["train", "test"])
+                ),
+            },
+            schema_overrides={"fp": pl.Array(pl.UInt8, 16)},
+        )
+
+    def test_matches_brute_force_tanimoto(self, bits):
+        """Oracle: 1 - |a & b| / |a | b| per pair in a python loop, min over the other split."""
+        from fairfetched.prep.split_expr import split_distance
+
+        fp, split = bits["fp"].to_numpy().astype(bool), bits["split"].to_list()
+        expected = [
+            min(
+                1 - (fp[i] & fp[j]).sum() / (fp[i] | fp[j]).sum()
+                for j in range(len(fp))
+                if split[j] != split[i]
+            )
+            for i in range(len(fp))
+        ]
+        out = bits.select(d=split_distance("split", X={"fp": "tanimoto"}))["d"]
+        assert out.to_list() == pytest.approx(expected)
+
+    @pytest.mark.parametrize(
+        ("split", "match"),
+        [
+            ([None] + ["train", "test"] * 14 + ["test"], "1 nulls"),
+            (["train"] * 30, "need >= 2 distinct splits"),
+        ],
+        ids=["null", "one_split"],
+    )
+    def test_raises(self, bits, split, match):
+        from fairfetched.prep.split_expr import split_distance
+
+        d = bits.with_columns(split=pl.Series(split, dtype=pl.Enum(["train", "test"])))
+        with pytest.raises(ValueError, match=match):
+            d.select(split_distance("split", X={"fp": "tanimoto"}))
+
+
 def test_splitters_lists_registry():
     pytest.importorskip("chemsplit")
     from chemsplit import list_splitters
