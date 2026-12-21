@@ -22,9 +22,9 @@ standardise = [
     # papyrus-structure-pipeline is copied into prep/papyrus.py; dev tests against it
 ]
 split = [
-    "nanoom[chem]>=0.1.0a20260815", # fold assignment in prep.split_expr
+    "nanoom[chem]>=0.1.0a20261221", # cluster_expr/split_expr need top-level merge_clusters + precomputed evaluate/nearest_neighbour_distances
     "chemsplit>=0.1.2",
-    "pulp<4", # nanoom 0.1.0a20260815 calls LpVariable(lowBound=...), removed in pulp 4
+    "pulp<4", # nanoom calls LpVariable(lowBound=...), removed in pulp 4
     "pyarrow>=25.0.1", # pl.from_pandas of chemsplit's registry in split_expr.splitters
 ]
 sar = ["scipy>=1.6"] # distances + clustering in prep.sar_expr; 1.6 adds integrate.trapezoid

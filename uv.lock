@@ -883,7 +883,7 @@ requires-dist = [
     { name = "fairfetched", extras = ["toxcast"], marker = "extra == 'dev'", editable = "." },
     { name = "fastexcel", marker = "extra == 'adrecs'", specifier = ">=0.12" },
     { name = "fastexcel", marker = "extra == 'toxcast'", specifier = ">=0.12" },
-    { name = "nanoom", extras = ["chem"], marker = "extra == 'split'", specifier = ">=0.1.0a20260815" },
+    { name = "nanoom", extras = ["chem"], marker = "extra == 'split'", specifier = ">=0.1.0a20261221" },
     { name = "papyrus-structure-pipeline", marker = "extra == 'dev'", specifier = ">=0.0.5" },
     { name = "polars", specifier = ">=1.35.2" },
     { name = "pulp", marker = "extra == 'split'", specifier = "<4" },
@@ -1753,16 +1753,16 @@ wheels = [
 
 [[package]]
 name = "nanoom"
-version = "0.1.0a20261002"
+version = "0.1.0a20261221"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "polars" },
     { name = "pulp" },
     { name = "scikit-learn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/99/6d9d8f55fb0cf0383c707f5eab32ae59ccfe0ff2dc71556d0b2ceed21e90/nanoom-0.1.0a20261002.tar.gz", hash = "sha256:b35d61ce8f2f4ad701fe27e7e33626f7a8a1dd698a86d9af44351925ebecfb1f", size = 31590, upload-time = "2026-10-01T23:19:18.257Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/96/77d76dafae2321ff693389b4abc590cede845bd4fd1202f82ae99a894bd5/nanoom-0.1.0a20261221.tar.gz", hash = "sha256:259952fae943401cefb6e925401357a2b8e20ba8e10a79439f3e8a0e4793036b", size = 33033, upload-time = "2026-12-21T22:21:44.773Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/f6/a2eca3b0c11802f0e00d93dd35e98c4389fa66df6d8060387cacf0ad2a7a/nanoom-0.1.0a20261002-py3-none-any.whl", hash = "sha256:87f82433794baef94aa286f1a5e2c1772cb67a43347f5607b7a757efa957e8c0", size = 33516, upload-time = "2026-10-01T23:19:17.066Z" },
+    { url = "https://files.pythonhosted.org/packages/31/36/c7e86c3d26a382748c3a31cffc70da89dc39fd1d8e620c18dd150444a405/nanoom-0.1.0a20261221-py3-none-any.whl", hash = "sha256:c5ee1537b8eb3ff4398a4d3632a51b6fc3692c66ae0c632c523a54133d39c7ea", size = 20526, upload-time = "2026-12-21T22:21:43.849Z" },
 ]
 
 [package.optional-dependencies]
