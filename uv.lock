@@ -1753,16 +1753,16 @@ wheels = [
 
 [[package]]
 name = "nanoom"
-version = "0.1.0a20260815"
+version = "0.1.0a20261002"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "polars" },
     { name = "pulp" },
     { name = "scikit-learn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b8/4a/aa4d6c5943e6e2a0305b34d73a93c7cdec11c3d36fa90c29cdc04a95c04f/nanoom-0.1.0a20260815.tar.gz", hash = "sha256:d7f3a8391d2342d5c5607c0d03a8b9c875692f4c23e28fa8ee90605754c99c7b", size = 28318, upload-time = "2026-08-15T19:37:56.297Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/99/6d9d8f55fb0cf0383c707f5eab32ae59ccfe0ff2dc71556d0b2ceed21e90/nanoom-0.1.0a20261002.tar.gz", hash = "sha256:b35d61ce8f2f4ad701fe27e7e33626f7a8a1dd698a86d9af44351925ebecfb1f", size = 31590, upload-time = "2026-10-01T23:19:18.257Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/64/1be9542dab75017b0796673b6f5fda9d8ffc9ef1f05a380bc4e4199bc4e2/nanoom-0.1.0a20260815-py3-none-any.whl", hash = "sha256:c59911f7b66124b500154e1483dfcc84879cb0c9147c0c0fcea7e888a433c1ad", size = 30020, upload-time = "2026-08-15T19:37:55.431Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/f6/a2eca3b0c11802f0e00d93dd35e98c4389fa66df6d8060387cacf0ad2a7a/nanoom-0.1.0a20261002-py3-none-any.whl", hash = "sha256:87f82433794baef94aa286f1a5e2c1772cb67a43347f5607b7a757efa957e8c0", size = 33516, upload-time = "2026-10-01T23:19:17.066Z" },
 ]
 
 [package.optional-dependencies]
