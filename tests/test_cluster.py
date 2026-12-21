@@ -20,11 +20,14 @@ def df() -> pl.DataFrame:
 
 class TestCluster:
     def test_kwargs_reach_nanoom_and_row_order_is_kept(self, df):
-        """Oracle: sklearn KMeans on the same matrix; `random_state` only
-        reaches it through `**kwargs`."""
+        """Oracle: sklearn KMeans on nanoom's deduplicated rows. nanoom fits on the
+        unique descriptor rows (`np.unique` sorts them) and broadcasts labels back by
+        inverse index, so identical rows share a label and output row order is kept;
+        the oracle replicates that. `random_state` only reaches KMeans through `**kwargs`."""
         from sklearn.cluster import KMeans
 
-        expected = KMeans(n_clusters=4, random_state=1).fit_predict(df["fp"].to_numpy())
+        uniq, inverse = np.unique(df["fp"].to_numpy(), axis=0, return_inverse=True)
+        expected = KMeans(n_clusters=4, random_state=1).fit(uniq).labels_[inverse]
         out = df.select(c=cluster("fp", method="kmeans", n_clusters=4, random_state=1))[
             "c"
         ]
