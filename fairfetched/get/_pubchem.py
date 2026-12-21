@@ -1,6 +1,8 @@
 """PubChem's rolling builds, labelled by a file's ``Last-Modified`` date.
 A local manifest pins each acquired build for offline reuse. Unpinned legacy
-caches must match the currently served date and upstream checksums before adoption.
+caches must match the currently served date and upstream checksums before adoption;
+one that PubChem no longer serves can only be pinned explicitly, without upstream
+checksums, by :func:`from_local_cache`.
 """
 
 import tempfile
@@ -51,7 +53,12 @@ def ensure_snapshot(
     pinned = pin.exists()
     todo = [name for name, path in paths.items() if force or not path.is_file()]
     if (todo or not pinned) and snapshot_date(version_url) != version:
-        raise ValueError(f"PubChem no longer serves snapshot {version}.")
+        hint = (
+            ""
+            if todo
+            else " Its files are on disk but unpinned; from_local_cache pins them without upstream checksums."
+        )
+        raise ValueError(f"PubChem no longer serves snapshot {version}.{hint}")
     # Once pinned, SHA256 is authoritative, including for repairs/forced downloads.
     checksums = {} if pinned else upstream_md5s(md5_urls)
     expected = (
@@ -88,5 +95,29 @@ def ensure_snapshot(
         for name in todo:
             staged[name].replace(paths[name])
     if not pinned:
-        manifest.write(paths, pin, version=version)
+        manifest.write(paths, pin, version=version, upstream_verified=True)
+    return paths
+
+
+def from_local_cache(
+    version: str,
+    raw_dir: Path | str | None = None,
+    *,
+    urls: dict[str, str],
+    root_dir: Path,
+) -> dict[str, Path]:
+    """Pin a snapshot already on disk that PubChem no longer serves, so
+    ``ensure_snapshot`` reopens it offline. Its bytes can no longer be checked
+    against upstream checksums: the pin records the local SHA256s with
+    ``upstream_verified: false``. Idempotent: an already-pinned snapshot is left
+    as-is and its paths returned. Raises if a file is missing; nothing is
+    downloaded."""
+    version = str(version)
+    raw_dir = Path(raw_dir or root_dir / version / "raw")
+    paths = {name: raw_dir / f"{name}.tsv.gz" for name in urls}
+    pin = raw_dir / "_manifest.json"
+    if missing := sorted(name for name, path in paths.items() if not path.is_file()):
+        raise ValueError(f"Snapshot {version} lacks {missing} in {raw_dir}.")
+    if not pin.exists():
+        manifest.write(paths, pin, version=version, upstream_verified=False)
     return paths

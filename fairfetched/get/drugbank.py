@@ -125,7 +125,9 @@ def register(
     with _uncompressed_stream(xml_path) as src, gzip.open(gz, "wb") as out:
         shutil.copyfileobj(src, out, 1 << 20)
 
-    manifest.write(paths, raw_dir / _MANIFEST_NAME, version=version)
+    manifest.write(
+        paths, raw_dir / _MANIFEST_NAME, version=version, upstream_verified=False
+    )
     _lg.info(
         f"registered DrugBank {version}: {xml_path} -> {gz} ({gz.stat().st_size} B gz)"
     )

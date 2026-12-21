@@ -47,6 +47,9 @@ ensure_raw_files = partial(
     md5_urls=_MD5_URLS,
     root_dir=PUBCHEM_COMPOUND_DIR,
 )
+from_local_cache = partial(
+    _pubchem.from_local_cache, urls=_URLS, root_dir=PUBCHEM_COMPOUND_DIR
+)
 
 
 ensure_parquet_tables = partial(

@@ -119,6 +119,9 @@ ensure_raw_files = partial(
     md5_urls=_MD5_URLS,
     root_dir=PUBCHEM_BIOASSAY_DIR,
 )
+from_local_cache = partial(
+    _pubchem.from_local_cache, urls=_URLS, root_dir=PUBCHEM_BIOASSAY_DIR
+)
 
 
 def _scan_checked_header(name: str, path: Path, **kwargs) -> pl.LazyFrame:
