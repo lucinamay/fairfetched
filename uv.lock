@@ -150,6 +150,27 @@ wheels = [
 ]
 
 [[package]]
+name = "blazing-xz"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/10/ff773eec71e2b9529f41c5c7df0f2d4eced8fe72bf06ca6347d94059fcc2/blazing_xz-0.2.0.tar.gz", hash = "sha256:6060fd4377ea48be169817361e7a7df17cb0bd58fcd1783ac3667d3041890096", size = 225060, upload-time = "2026-12-15T20:58:52.866Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/c9/4ff242b0e650296aec5f682ee0daea54ea040eb2e62075dfd06ccf518494/blazing_xz-0.2.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0d8a6e6b0bb13f0e7faa9bf3a65cf05d379723ebcb689f4c0916d14d437a4a3e", size = 499798, upload-time = "2026-12-15T20:58:31.29Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/16/ad1712d325ce5ee25df0fcb5059267beb24a5139aa4444f637ac94c03426/blazing_xz-0.2.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:2d005f22c7772bb8277cd67a2bd42997a80f4ba85f8fda5c41f2c066d6bf00bb", size = 431404, upload-time = "2026-12-15T20:58:32.614Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/f8/f008b288f2c0a9e4c1e7faa6b48fe239a9979945907b0885ddc5abbfb6a8/blazing_xz-0.2.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:28e31a39657ca372563b51bad04ea3bc2496d6e1f6f22cfc101657487715424f", size = 497603, upload-time = "2026-12-15T20:58:34.528Z" },
+    { url = "https://files.pythonhosted.org/packages/25/db/b71e895edddcd4fe57b8358eb3a41eb8d73e0196cc6ab34a19461e05821c/blazing_xz-0.2.0-cp311-abi3-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:018b50ffdcb794c275dca0ae9f006c97bbecc32b7230103ccba1bdb1cba08572", size = 521522, upload-time = "2026-12-15T20:58:36.182Z" },
+    { url = "https://files.pythonhosted.org/packages/91/a1/8625e2985846bb6a55232960de6bbeef740ed70d7d921858a50be16c7ab3/blazing_xz-0.2.0-cp311-abi3-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:6ac9a696a5c71a6138ea851172e852f16d09fe5ff995802127599a765f2f7017", size = 562008, upload-time = "2026-12-15T20:58:37.816Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/c9/d9e8b4cd5d0bf5b6d76d4c4e2ed200a3fc0add5cb7c3268945c2faa54170/blazing_xz-0.2.0-cp311-abi3-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl", hash = "sha256:78f4beba7d6d01f7a740eb48f4ff8b65fb303b25940f5b9c01bdc60459834db0", size = 550230, upload-time = "2026-12-15T20:58:39.35Z" },
+    { url = "https://files.pythonhosted.org/packages/53/08/ae8309161ff7d929a8b7c64222a3c57fe5609d9c254402d373d16935d923/blazing_xz-0.2.0-cp311-abi3-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:8610f77d32795709ce65bc315cff583dcd2f5164c314fdae11a14872351eb761", size = 555935, upload-time = "2026-12-15T20:58:40.919Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/0f/733f3c259c2c793d53ccb31edb73838fc8e931b3e5be89888445e918fa24/blazing_xz-0.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:53d6566d1c19652901225fe66e1eb74e56f276b5031f8d0cadc20026db584f01", size = 524365, upload-time = "2026-12-15T20:58:43.438Z" },
+    { url = "https://files.pythonhosted.org/packages/41/95/5c05881cdece75631dcf05df1f0bb9b7a6964d5b940eb3797ae12cfa9531/blazing_xz-0.2.0-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:f51629e703b9b7d0b4e93c1fdea5ede562672157ee11d525bbae0556570adde3", size = 675033, upload-time = "2026-12-15T20:58:45.066Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/ce/44a47127a1e87d6d687ff2584d64e69cc0ebfce39c22919ea6fdd570aaa0/blazing_xz-0.2.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:55f125c9cfc97fbc9c1b2f9f7fff9d398735b0916f1bbc3fd787d06f76db4925", size = 735349, upload-time = "2026-12-15T20:58:46.707Z" },
+    { url = "https://files.pythonhosted.org/packages/47/7e/b33ef49f9f49a2f4ec0018e13732bee8dce1564a79a4caa701931f7d3e5d/blazing_xz-0.2.0-cp311-abi3-win32.whl", hash = "sha256:e772f827ad3b9981d47a98d168cd09b10aad3b93e54ce2b355b24f15830a36bf", size = 436763, upload-time = "2026-12-15T20:58:48.491Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/13/9c7f3f6f4e4e9e84451d0c9d8af664c7f1a0849a2c30f159674d7f91b298/blazing_xz-0.2.0-cp311-abi3-win_amd64.whl", hash = "sha256:fc8e1d41eb87bbd7d7a6ff8eb39217aa87d4fec855c9683272b95cba8c5a1a56", size = 458766, upload-time = "2026-12-15T20:58:50.136Z" },
+    { url = "https://files.pythonhosted.org/packages/15/7d/bc62c1b62c06a866abf1836e5690c918dd5a32c035375f85e6607422b003/blazing_xz-0.2.0-cp311-abi3-win_arm64.whl", hash = "sha256:48908bfb9cb3a0d336217bbeb8af9e70f512afe3ed371f6051d2f0dc3c7758b7", size = 425384, upload-time = "2026-12-15T20:58:51.518Z" },
+]
+
+[[package]]
 name = "capricho"
 version = "1.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -815,6 +836,7 @@ adrecs = [
     { name = "fastexcel" },
 ]
 dev = [
+    { name = "blazing-xz" },
     { name = "chembl-structure-pipeline" },
     { name = "chemsplit" },
     { name = "fastexcel" },
@@ -852,6 +874,9 @@ toxcast = [
 track = [
     { name = "rich" },
 ]
+xz = [
+    { name = "blazing-xz" },
+]
 
 [package.dev-dependencies]
 capricho = [
@@ -872,6 +897,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "blazing-xz", marker = "extra == 'xz'", specifier = ">=0.2.0" },
     { name = "chembl-structure-pipeline", marker = "extra == 'standardise'", specifier = ">=1.2.4" },
     { name = "chemsplit", marker = "extra == 'split'", specifier = ">=0.1.2" },
     { name = "duckdb", specifier = ">=1.5.5" },
@@ -881,6 +907,7 @@ requires-dist = [
     { name = "fairfetched", extras = ["split"], marker = "extra == 'dev'", editable = "." },
     { name = "fairfetched", extras = ["standardise"], marker = "extra == 'dev'", editable = "." },
     { name = "fairfetched", extras = ["toxcast"], marker = "extra == 'dev'", editable = "." },
+    { name = "fairfetched", extras = ["xz"], marker = "extra == 'dev'", editable = "." },
     { name = "fastexcel", marker = "extra == 'adrecs'", specifier = ">=0.12" },
     { name = "fastexcel", marker = "extra == 'toxcast'", specifier = ">=0.12" },
     { name = "nanoom", extras = ["chem"], marker = "extra == 'split'", specifier = ">=0.1.0a20261221" },
@@ -895,7 +922,7 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'sar'", specifier = ">=1.6" },
     { name = "sqlalchemy", marker = "extra == 'dev'", specifier = ">=2.0.46" },
 ]
-provides-extras = ["track", "adrecs", "toxcast", "rdkit", "standardise", "split", "sar", "dev"]
+provides-extras = ["track", "adrecs", "toxcast", "rdkit", "standardise", "split", "sar", "xz", "dev"]
 
 [package.metadata.requires-dev]
 capricho = [{ name = "capricho", specifier = ">=1.0.4" }]

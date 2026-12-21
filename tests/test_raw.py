@@ -201,3 +201,24 @@ class TestTablesManifest:
             "b": tables["b"]
         }
         assert raw_mod.read_manifest(tmp_path / "none", only_size_presence=True) == {}
+
+
+class TestXzDecoder:
+    def _xz(self, tmp_path):
+        p = tmp_path / "t.tsv.xz"
+        p.write_bytes(lzma.compress(_TSV.encode()))
+        return p
+
+    def test_disabled_env_forces_stdlib(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("FAIRFETCHED_NO_BLAZING_XZ", "1")
+        assert raw_mod._xz_decompress_file() is None
+        out = raw_mod._decompress(self._xz(tmp_path), tmp_path / "o.tsv")
+        assert out.read_text() == _TSV
+
+    def test_blazing_matches_stdlib_if_installed(self, tmp_path, monkeypatch):
+        if raw_mod._xz_decompress_file() is None:
+            pytest.skip("blazing-xz not installed")
+        fast = raw_mod._decompress(self._xz(tmp_path), tmp_path / "fast.tsv")
+        monkeypatch.setenv("FAIRFETCHED_NO_BLAZING_XZ", "1")  # force stdlib
+        slow = raw_mod._decompress(self._xz(tmp_path), tmp_path / "slow.tsv")
+        assert fast.read_bytes() == slow.read_bytes() == _TSV.encode()

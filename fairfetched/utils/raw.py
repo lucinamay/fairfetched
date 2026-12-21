@@ -4,6 +4,7 @@ import gzip
 import json
 import logging as lg
 import lzma
+import os
 import shutil
 import tempfile
 import zipfile
@@ -93,7 +94,24 @@ def write_manifest(table_dir: Path | str, tables: dict[str, Path]) -> dict[str, 
     return tables
 
 
+def _xz_decompress_file() -> Callable[[Path, Path], None] | None:
+    """``blazing_xz.decompress_file`` when the optional ``blazing-xz`` is installed
+    and ``FAIRFETCHED_NO_BLAZING_XZ`` is unset, else None so :func:`_decompress`
+    uses stdlib ``lzma``. blazing-xz decodes .xz ~2-3.5x faster and verifies the
+    stream's checksum (identical bytes, errors on corruption)."""
+    if os.environ.get("FAIRFETCHED_NO_BLAZING_XZ"):
+        return None
+    try:
+        from blazing_xz import decompress_file
+    except ImportError:
+        return None
+    return decompress_file
+
+
 def _decompress(path: Path, out: Path) -> Path:
+    if path.suffix == ".xz" and (fast := _xz_decompress_file()):
+        fast(path, out)
+        return out
     with (
         (gzip.open if path.suffix == ".gz" else lzma.open)(path, "rb") as f_in,
         out.open("wb") as f_out,

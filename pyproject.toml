@@ -28,6 +28,7 @@ split = [
     "pyarrow>=25.0.1", # pl.from_pandas of chemsplit's registry in split_expr.splitters
 ]
 sar = ["scipy>=1.6"] # distances + clustering in prep.sar_expr; 1.6 adds integrate.trapezoid
+xz = ["blazing-xz>=0.2.0"] # faster .xz decode for Papyrus (utils/raw.py); stdlib lzma used if absent
 dev = [
     "pytest>=9.0.2",
     "sqlalchemy>=2.0.46",
@@ -37,6 +38,7 @@ dev = [
     "papyrus-structure-pipeline>=0.0.5", # oracle for prep/papyrus.py
     "fairfetched[adrecs]",
     "fairfetched[toxcast]",
+    "fairfetched[xz]",
     "rust-just>=1.46.0",
 ]
 
