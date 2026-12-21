@@ -27,6 +27,26 @@ db = Chembl.from_latest()
 # Raw download paths: db.raw_paths
 ```
 
+### licensed and rolling-snapshot sources
+
+`DrugBank` is licence-gated, so there is no download: register your own licensed XML once, then open it.
+`PubchemCompound` and `PubchemBioassay` are rolling builds keyed by their `Last-Modified` date; a date PubChem
+has stopped serving, but whose raw files are still on disk, is adopted offline with `from_local_cache`.
+
+```python
+from fairfetched.get import Drugbank, PubchemBioassay
+
+db = Drugbank.from_xml("drugbank_all_full_database.xml.zip")   # register once, then Drugbank.from_version(...)
+db = PubchemBioassay.from_local_cache("20260929")              # pin on-disk files PubChem no longer serves
+```
+
+Every dataset carries `db.upstream_verified`, read-only provenance of how its raw bytes were vouched for when pinned:
+
+- `True`  — downloaded and matched against the publisher's own checksums.
+- `False` — bring-your-own bytes with no upstream to check: `Drugbank.from_xml` and PubChem `from_local_cache`.
+  The pin still records the local SHA256s, so later drift is caught, but no external authority confirmed them.
+- `None`  — sources pinned by a committed manifest (ChEMBL, Papyrus), or a pin written before the flag existed.
+
 ### examples of how to use the LazyFrames:
 
 #### checking columns and datatypes:

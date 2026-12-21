@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
@@ -269,6 +270,18 @@ class _Base:
         if self.version == "demo":
             return {}
         return self.module.source_urls(self.version)
+
+    @property
+    def upstream_verified(self) -> bool | None:
+        """Whether this release's raw bytes were checked against upstream checksums
+        when pinned. ``None`` when there is no local ``raw/_manifest.json`` (sources
+        pinned by a committed manifest, e.g. ChEMBL, Papyrus) or the pin predates the
+        flag. ``False`` for bytes adopted without an upstream check: DrugBank
+        (licensed, bring-your-own) and PubChem ``from_local_cache`` snapshots."""
+        pin = self.dir / "raw" / "_manifest.json"
+        if not pin.exists():
+            return None
+        return json.loads(pin.read_text()).get("upstream_verified")
 
     @cached_property
     def lfs(self) -> dict[str, LazyFrame]:
@@ -828,6 +841,19 @@ class PubchemBioassay(_Base):
         )
 
     @classmethod
+    def from_local_cache(
+        cls, version: str, root_dir: Path | str = f"{BASE_DIR}/pubchem_bioassay"
+    ) -> "PubchemBioassay":
+        """Open a snapshot on disk that PubChem no longer serves, pinning it first
+        if unpinned; see ``_pubchem.from_local_cache``. A pin written here records
+        ``upstream_verified: false`` (``.upstream_verified`` returns ``False``).
+        Idempotent."""
+        pubchem_bioassay.from_local_cache(
+            version, Path(root_dir) / str(version) / "raw"
+        )
+        return cls.from_version(version, root_dir)
+
+    @classmethod
     def from_latest(
         cls, root_dir: Path | str = f"{BASE_DIR}/pubchem_bioassay", force: bool = False
     ) -> "PubchemBioassay":
@@ -895,6 +921,19 @@ class PubchemCompound(_Base):
         return cls._from_download_version(
             version, root_dir, force, pubchem_compound.ensure_raw_files
         )
+
+    @classmethod
+    def from_local_cache(
+        cls, version: str, root_dir: Path | str = f"{BASE_DIR}/pubchem_compound"
+    ) -> "PubchemCompound":
+        """Open a snapshot on disk that PubChem no longer serves, pinning it first
+        if unpinned; see ``_pubchem.from_local_cache``. A pin written here records
+        ``upstream_verified: false`` (``.upstream_verified`` returns ``False``).
+        Idempotent."""
+        pubchem_compound.from_local_cache(
+            version, Path(root_dir) / str(version) / "raw"
+        )
+        return cls.from_version(version, root_dir)
 
     @classmethod
     def from_latest(

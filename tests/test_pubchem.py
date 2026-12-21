@@ -3,6 +3,7 @@ and the views. No download."""
 
 import errno
 import gzip
+import json
 from datetime import date
 from functools import partial
 from io import BytesIO
@@ -59,6 +60,7 @@ class TestSnapshot:
     def test_verified_lifecycle(self, snapshot, state):
         raw, ensure, _, served, checksums = snapshot
         ensure()
+        assert json.loads((raw / "_manifest.json").read_text())["upstream_verified"]
         if state == "legacy":
             (raw / "_manifest.json").unlink()
         elif state == "repair":
@@ -99,6 +101,34 @@ class TestSnapshot:
         with pytest.raises((ValueError, OSError)):
             ensure(force=True)
         assert {path.name: path.read_bytes() for path in raw.glob("*")} == before
+
+    def test_from_local_cache(self, snapshot):
+        raw, ensure, _, served, checksums = snapshot
+        ensure()
+        (raw / "_manifest.json").unlink()  # an unpinned legacy cache
+        served.return_value = "20261013"  # that PubChem no longer serves
+        with pytest.raises(ValueError, match="from_local_cache"):
+            ensure()
+        pin = partial(
+            _pubchem.from_local_cache,
+            "20260929",
+            raw,
+            urls=_URLS,
+            root_dir=raw.parent,
+        )
+        pin()
+        written = json.loads((raw / "_manifest.json").read_text())
+        assert written["upstream_verified"] is False
+        assert written["version"] == "20260929"
+        served.side_effect = AssertionError("network")
+        checksums.side_effect = AssertionError("network")
+        assert ensure()["a"].read_bytes() == b"abc"  # reopens offline
+        assert pin() == {n: raw / f"{n}.tsv.gz" for n in _URLS}  # idempotent re-pin
+        assert json.loads((raw / "_manifest.json").read_text()) == written  # untouched
+        (raw / "_manifest.json").unlink()
+        (raw / "b.tsv.gz").unlink()
+        with pytest.raises(ValueError, match="lacks"):
+            pin()
 
 
 class TestVersions:
