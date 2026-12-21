@@ -43,8 +43,9 @@ def cluster(
         "leader_picker") need 0/1 descriptors; others take any numeric array.
     kwargs: passed to `nanoom.cluster`, e.g. `n_clusters`, `threshold`.
 
-    Output feeds `kfold(groups=...)`. "dbscan" and "hdbscan" label noise
-    points -1 unchanged, so `kfold` treats all noise rows as one group.
+    Output feeds `kfold(groups=...)`. With nanoom > 0.1.0a20261207, "dbscan" and
+    "hdbscan" noise gets one singleton cluster per distinct descriptor; older
+    nanoom labels all noise -1, which `kfold` treats as one group.
 
     Raises on null arrays or null elements.
 
