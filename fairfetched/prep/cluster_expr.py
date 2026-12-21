@@ -150,7 +150,13 @@ def _struct_to_silhouette(
     if n := labels.null_count():
         raise ValueError(f"`labels` contains {n} nulls")
     d = squareform(_validated_distance(df, metrics, weights, max_rows))
-    return evaluate(d, labels.to_numpy(), metric="precomputed", sample_size=None)
+    return evaluate(
+        d,
+        labels.to_numpy(),
+        method="silhouette",
+        metric="precomputed",
+        sample_size=None,
+    )
 
 
 def groups(

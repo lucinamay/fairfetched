@@ -884,7 +884,7 @@ capricho = [
 ]
 dev = [
     { name = "chembl-structure-pipeline" },
-    { name = "fairfetched", extra = ["sar", "split"] },
+    { name = "fairfetched", extra = ["sar", "split", "xz"] },
     { name = "fastexcel" },
     { name = "marimo" },
     { name = "papyrus-structure-pipeline" },
@@ -930,6 +930,7 @@ dev = [
     { name = "chembl-structure-pipeline", specifier = ">=1.2.4" },
     { name = "fairfetched", extras = ["sar"], editable = "." },
     { name = "fairfetched", extras = ["split"], editable = "." },
+    { name = "fairfetched", extras = ["xz"], editable = "." },
     { name = "fastexcel", specifier = ">=0.12" },
     { name = "marimo", specifier = ">=0.25.1" },
     { name = "papyrus-structure-pipeline", specifier = ">=0.0.5" },
