@@ -239,6 +239,19 @@ class _PubchemCompoundSourceTables(_SourceTables, PubchemCompoundTables):
     pass
 
 
+class _PubchemBioassayRemote:
+    """Live PubChem PUG REST calls, apart from the offline snapshot ``view``/``tables``.
+    Cached under ``<cache>/pubchem_bioassay/descriptions/``, independent of any pinned
+    snapshot, so no owner instance is needed."""
+
+    def descriptions(self, aids) -> LazyFrame:
+        """row: one assay's methodology -- aid, assay_version, name, description, protocol,
+        comment, fetched (UTC date). Fetched live from PUG REST, one cached JSON per aid;
+        a cold cache hits the network. Join to ``view.assays`` on ``aid``; works on any
+        instance, ``demo()`` included."""
+        return pubchem_bioassay.descriptions(aids)
+
+
 @dataclass(frozen=True)
 class _Base:
     """lightweight wrapper serving as the main point for a united API per database"""
@@ -816,6 +829,12 @@ class PubchemBioassay(_Base):
     @cached_property
     def tables(self) -> _PubchemBioassaySourceTables:
         return _PubchemBioassaySourceTables(self)
+
+    @property
+    def remote(self) -> _PubchemBioassayRemote:
+        """Live PUG REST calls (``db.remote.descriptions(aids)``), apart from the offline
+        snapshot ``view``/``tables``."""
+        return _PubchemBioassayRemote()
 
     @classmethod
     def demo(cls) -> "PubchemBioassay":

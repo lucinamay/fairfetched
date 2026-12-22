@@ -7,6 +7,8 @@ substances only; :mod:`fairfetched.get.pubchem_compound` has every compound.
 """
 
 import gzip
+import json
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
@@ -15,6 +17,7 @@ import polars.selectors as cs
 
 from fairfetched.get import _pubchem
 from fairfetched.utils import BASE_DIR, raw
+from fairfetched.utils.ensure import ensure_url
 
 PUBCHEM_BIOASSAY_DIR = BASE_DIR / "pubchem_bioassay"
 
@@ -219,6 +222,61 @@ def build_views(parquet_paths: dict[str, Path]) -> dict[str, pl.LazyFrame]:
         "compounds": lfs["sid_cid_smiles"].select("cid", "smiles").unique(),
         "proteins": lfs["aid_target"].join(assays.select("aid"), on="aid", how="semi"),
     }
+
+
+_DESCRIPTION_URL = (
+    "https://pubchem.ncbi.nlm.nih.gov/rest/pug/assay/aid/{aid}/description/JSON"
+)
+_DESCRIPTION_SCHEMA: dict[str, type[pl.DataType] | pl.DataType] = {
+    "aid": pl.Int64,
+    "assay_version": pl.Int64,
+    "name": pl.String,
+    "description": pl.List(pl.String),
+    "protocol": pl.List(pl.String),
+    "comment": pl.List(pl.String),
+    "fetched": pl.Date,
+}
+
+
+def _parse_description(doc: dict) -> dict:
+    """One assay's methodology from its PUG REST description JSON: aid, assay_version,
+    name, description (background paragraphs), protocol (methods), comment."""
+    descr = doc["PC_AssayContainer"][0]["assay"]["descr"]
+    return {
+        "aid": descr["aid"]["id"],
+        "assay_version": descr["aid"].get("version"),
+        "name": descr.get("name"),
+        "description": descr.get("description", []),
+        "protocol": descr.get("protocol", []),
+        "comment": descr.get("comment", []),
+    }
+
+
+def ensure_description_files(
+    aids, root_dir: Path | str = PUBCHEM_BIOASSAY_DIR
+) -> dict[int, Path]:
+    """One PUG REST description JSON per aid, cached at ``<root_dir>/descriptions/<aid>.json``
+    and resumed/skipped if already there."""
+    directory = Path(root_dir) / "descriptions"
+    return {
+        int(aid): ensure_url(
+            _DESCRIPTION_URL.format(aid=aid), directory / f"{aid}.json"
+        )
+        for aid in aids
+    }
+
+
+def descriptions(aids, root_dir: Path | str = PUBCHEM_BIOASSAY_DIR) -> pl.LazyFrame:
+    """row: one assay's methodology -- aid, assay_version, name, description, protocol,
+    comment, fetched (UTC date the JSON was fetched). From PUG REST, one cached JSON per aid,
+    parsed on read. Not part of a dated snapshot, so each row carries its own assay_version;
+    join to ``view.assays`` on ``aid``."""
+    rows = []
+    for path in ensure_description_files(aids, root_dir).values():
+        row = _parse_description(json.loads(path.read_text()))
+        row["fetched"] = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).date()
+        rows.append(row)
+    return pl.LazyFrame(rows, schema=_DESCRIPTION_SCHEMA)
 
 
 def help() -> None:

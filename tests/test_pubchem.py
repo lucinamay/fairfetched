@@ -13,7 +13,12 @@ from unittest.mock import MagicMock, patch
 import polars as pl
 import pytest
 
-from fairfetched.get import _pubchem, pubchem_bioassay, pubchem_compound
+from fairfetched.get import (
+    PubchemBioassay,
+    _pubchem,
+    pubchem_bioassay,
+    pubchem_compound,
+)
 
 # RFC 1321 test vectors and a two-file PubChem mini-snapshot.
 _MD5_ABC = "900150983cd24fb0d6963f7d28e17f72"
@@ -554,3 +559,49 @@ class TestCompoundViews:
         )
         assert joined["smiles"].to_list() == ["CC", "C"]
         assert joined["inchikey"].to_list() == ["KEY-1", None]
+
+
+_DESCRIPTION_JSON = {
+    "PC_AssayContainer": [
+        {
+            "assay": {
+                "descr": {
+                    "aid": {"id": 1938, "version": 1},
+                    "name": "Analog Dose Response with rM4 (M4 PAM)",
+                    "description": ["Assay Provider: Colleen Niswender", ""],
+                    "protocol": [
+                        "CHO-K1 cells stably expressing rat M4, FLEXstation II"
+                    ],
+                    "comment": ["EC50 by non-linear regression"],
+                }
+            }
+        }
+    ]
+}
+
+
+class TestDescriptions:
+    """row: one assay's PUG REST methodology record, parsed offline from a fixture."""
+
+    def test_parse_pulls_name_protocol_and_assay_version(self):
+        row = pubchem_bioassay._parse_description(_DESCRIPTION_JSON)
+        assert row["aid"] == 1938
+        assert row["assay_version"] == 1
+        assert row["protocol"][0].startswith("CHO-K1")
+        assert row["name"].endswith("M4 PAM)")
+
+    def test_descriptions_frame_keeps_list_types_and_records_fetch_date(
+        self, tmp_path, monkeypatch
+    ):
+        path = tmp_path / "1938.json"
+        path.write_text(json.dumps(_DESCRIPTION_JSON))
+        monkeypatch.setattr(
+            pubchem_bioassay,
+            "ensure_description_files",
+            lambda aids, *a, **k: {1938: path},
+        )
+        df = PubchemBioassay.demo().remote.descriptions([1938]).collect()
+        assert df.schema["protocol"] == pl.List(pl.String)
+        assert df["aid"].to_list() == [1938]
+        assert df["protocol"][0][0].startswith("CHO-K1")
+        assert isinstance(df["fetched"][0], date)
