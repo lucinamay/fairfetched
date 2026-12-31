@@ -7,19 +7,20 @@ import lzma
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import manifest
-from fairfetched.utils.ensure import check_disk_space
+from fairfetched.utils import checksums
+from fairfetched.utils.ensure import check_disk_space, ensure_url
 
 _lg = lg.getLogger(__name__)
 
 _SEPARATORS = {".tsv": "\t", ".txt": "\t", ".csv": ","}
-MANIFEST = "_tables.json"
+TABLES_FILE = "_tables.json"
 
 
 def _files(table_dir: Path, tables: dict[str, Path]) -> dict[str, Path]:
@@ -33,31 +34,27 @@ def _files(table_dir: Path, tables: dict[str, Path]) -> dict[str, Path]:
     }
 
 
-def read_manifest(
+def recorded_tables(
     table_dir: Path | str,
     *,
     hash_contents: bool = False,
     only_size_presence: bool = False,
 ) -> dict[str, Path] | None:
-    """Tables recorded by :func:`write_manifest`. None if there is no manifest or
-    a table or part-file is missing or extra (rebuild); ``partial`` instead returns
-    the recorded tables still present (``{}`` without a manifest). Raises
+    """Tables recorded by :func:`record_tables`. None if none are recorded or a table
+    or part-file is missing or extra (rebuild); ``only_size_presence`` instead returns
+    the recorded tables still present (``{}`` if none are recorded). Raises
     ``ValueError`` if a present file's size changed (truncation, overwrite) or, with
     ``hash_contents``, its sha256 (bit rot), even when another table is missing.
     Sizes cost a ``stat``; hashing reads every byte (ChEMBL's 1.65 GB of parquet:
     4.4 s), so loads check sizes only."""
     table_dir = Path(table_dir)
-    path = table_dir / MANIFEST
+    path = table_dir / TABLES_FILE
     if not path.exists():
         return {} if only_size_presence else None
     recorded = json.loads(path.read_text())
-    if "tables" not in recorded:  # old format: files keyed by table, not filename
-        files = recorded["files"]
-        recorded["tables"] = {table: f["filename"] for table, f in files.items()}
-        recorded["files"] = {f["filename"]: f for f in files.values()}
-        part = path.with_name(path.name + ".part")
-        part.write_text(json.dumps(recorded, indent=2) + "\n")
-        part.replace(path)
+    # ponytail: alpha-only, remove once caches from before 0.1.0a20261231 are gone
+    if "tables" not in recorded:
+        raise ValueError(f"{path} is from an older version: delete it and open again")
     tables = {t: table_dir / rel for t, rel in recorded["tables"].items()}
     present = {t: p for t, p in tables.items() if p.exists()}
     files = _files(table_dir, present)
@@ -71,11 +68,11 @@ def read_manifest(
                 f"to adopt the files as they are, or the table to rebuild it."
             )
     if hash_contents:
-        manifest.verify(
+        checksums.verify(
             {rel: f for rel, f in files.items() if rel in recorded["files"]},
             path,
             strict=True,
-            drift_hint=f"delete {path} to adopt the files as they are, or the table to rebuild it.",
+            hint=f"delete {path} to adopt the files as they are, or the table to rebuild it.",
         )
     if len(present) < len(tables):
         return present if only_size_presence else None
@@ -84,14 +81,13 @@ def read_manifest(
     return tables
 
 
-def write_manifest(table_dir: Path | str, tables: dict[str, Path]) -> dict[str, Path]:
-    """Record each table file's size and sha256. Call after every table is in place,
-    before deleting any uncompressed intermediate: the manifest is what marks the
-    table set complete and what later loads verify against."""
+def record_tables(table_dir: Path | str, tables: dict[str, Path]) -> dict[str, Path]:
+    """Record the finished tables in ``_tables.json``, with each file's size and sha256.
+    Call after every table is in place, before deleting any uncompressed intermediate."""
     table_dir = Path(table_dir)
-    path = table_dir / MANIFEST
+    path = table_dir / TABLES_FILE
     part = path.with_name(path.name + ".part")
-    manifest.write(
+    checksums.write(
         _files(table_dir, tables),
         part,
         tables={t: str(p.relative_to(table_dir)) for t, p in tables.items()},
@@ -151,9 +147,39 @@ def scan_raw(path: Path | str, **scan_kwargs) -> pl.LazyFrame:
     raise ValueError(f"cannot infer how to read {path.name!r}")
 
 
+def ensure_raw_files(
+    urls: dict[str, str],
+    raw_dir: Path,
+    force: bool = False,
+    filenames: dict[str, str] | None = None,
+    checksums_path: Path | None = None,
+) -> dict[str, Path]:
+    """Download each missing file, or every file with ``force``, under its name in
+    ``filenames`` or else in its URL. With ``checksums_path``, every file is checked, a
+    new one before it replaces the old."""
+    filenames = filenames or {n: url.split("/")[-1] for n, url in urls.items()}
+    paths = {name: raw_dir / filenames[name] for name in urls}
+    kept = {name: path for name, path in paths.items() if path.exists() and not force}
+    if checksums_path and kept:
+        checksums.verify(kept, checksums_path)
+    for name in paths.keys() - kept.keys():
+        check = checksums_path and partial(
+            checksums.verify_download, name=name, checksums_path=checksums_path
+        )
+        ensure_url(urls[name], paths[name], force=force, check=check)
+    return paths
+
+
+def delete_tables(table_dir: Path, tables: Iterable[Path]) -> None:
+    """Delete ``tables`` and the record of them, before all are made again."""
+    for path in (table_dir / TABLES_FILE, *tables):
+        path.unlink(missing_ok=True)
+
+
 def ensure_parquet_tables(
     raw_paths: dict[str, Path],
     table_dir: Path | str | None = None,
+    force: bool = False,
     scan_kwargs: dict[str, dict] | None = None,
     scanner: Callable[..., pl.LazyFrame] | None = None,
     table_names: dict[str, str] | None = None,
@@ -161,9 +187,10 @@ def ensure_parquet_tables(
     members: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Path]:
     """Stream each raw file into ``<table_dir>/<table>.parquet``, untouched; skip
-    tables that exist and the ``readme`` entry. A table is written to ``.part`` and renamed, so an
-    interrupted run leaves no partial table. Later calls check the
-    table sizes listed in ``_tables.json`` (:func:`write_manifest`).
+    tables that exist and the ``readme`` entry. A table is written to ``.part`` and
+    renamed, so an interrupted run leaves no partial table. Later calls check the
+    table sizes listed in ``_tables.json`` (:func:`record_tables`). ``force`` deletes
+    the tables and makes them again.
 
     ``scan_kwargs`` (per raw name) go to :func:`scan_raw` or to
     ``scanner(name, path, **kwargs)`` when supplied. ``scanner`` replaces
@@ -182,14 +209,14 @@ def ensure_parquet_tables(
 
     decompress_first = decompress_first or {}
     members = members or {}
-    recorded = read_manifest(table_dir, only_size_presence=True)
-    out: dict[str, Path] = {}
+    table_of = {n: (table_names or {}).get(n, n) for n in raw_paths if n != "readme"}
+    out = {table: table_dir / f"{table}.parquet" for table in table_of.values()}
+    if force:
+        delete_tables(table_dir, out.values())
+    recorded = recorded_tables(table_dir, only_size_presence=True) or {}
     try:
-        for name, path_ in raw_paths.items():
-            if name == "readme":
-                continue
-            table = (table_names or {}).get(name, name)
-            dest = out[table] = table_dir / f"{table}.parquet"
+        for name, table in table_of.items():
+            path_, dest = raw_paths[name], out[table]
             if dest.exists():
                 continue
             _lg.info(f"parsing {path_} -> {dest}")
@@ -219,8 +246,8 @@ def ensure_parquet_tables(
             finally:
                 part.unlink(missing_ok=True)
         if out.keys() - recorded.keys():
-            write_manifest(table_dir, {**recorded, **out})
-    finally:  # after write_manifest on success; also on a failed scan
+            record_tables(table_dir, {**recorded, **out})
+    finally:  # after record_tables on success; also on a failed scan
         for path_ in raw_paths.values():
             if Path(path_).suffix == ".xz":  # the decompressed copy made by scan_raw
                 Path(path_).with_suffix("").unlink(missing_ok=True)

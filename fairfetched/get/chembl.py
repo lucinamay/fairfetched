@@ -2,26 +2,28 @@ import logging as lg
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any
 
 import polars as pl
 
 from fairfetched.utils import (
     BASE_DIR,
+    ensure_known_version,
     ensure_sqlite_db_to_parquets,
     ensure_untarred_sqlite,
-    ensure_url,
     file_suffix_from_url,
     lowercase_columns,
     raw,
 )
+from fairfetched.utils.polars import null_empty_strings
 
 _lg = lg.getLogger(__name__)
 
 CHEMBL_DIR = BASE_DIR / "chembl"
 
 
-def _format_version(version: float | str) -> str:
+def canonical_version(version: float | str) -> str:
+    """ChEMBL's own release name (the cache directory): ``9`` -> ``09``, ``24.1`` ->
+    ``24_1``."""
     if isinstance(version, Sequence) and not isinstance(version, str):
         raise TypeError(f"invalid version type: {type(version)}")
     version = str(version).lstrip("0")
@@ -38,7 +40,7 @@ def _version_to_url(version: str):
 
 CHEMBL_VERSIONS: dict[str, dict[str, str]] = {
     version: {"sql_db": _version_to_url(version)}
-    for version in sorted(map(_format_version, list(range(1, 38)) + ["24_1", "22_1"]))
+    for version in sorted(map(canonical_version, [*range(1, 38), "24_1", "22_1"]))
 }
 
 
@@ -51,41 +53,38 @@ def latest() -> str:
 
 
 def source_urls(version: str) -> dict[str, str]:
-    return CHEMBL_VERSIONS[str(version)]
+    version = canonical_version(version)
+    return CHEMBL_VERSIONS[ensure_known_version(version, CHEMBL_VERSIONS)]
 
 
 def ensure_raw_files(
-    version: str, raw_dir: Path | str | None = None, force=False
+    version: str, raw_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
-    """Download the original SQL database with its original name and compression."""
-    if raw_dir is None:
-        raw_dir = CHEMBL_DIR / version
-    raw_dir = Path(raw_dir)
-    return {
-        name: ensure_url(
-            url=url, path=raw_dir / f"{name}{file_suffix_from_url(url)}", force=force
-        )
-        for name, url in source_urls(version).items()
-    }
+    """Download the SQLite archive as ``sql_db.tar.gz``."""
+    urls = source_urls(version)
+    raw_dir = Path(raw_dir or CHEMBL_DIR / canonical_version(version) / "raw")
+    filenames = {n: f"{n}{file_suffix_from_url(url)}" for n, url in urls.items()}
+    return raw.ensure_raw_files(urls, raw_dir, force, filenames)
 
 
 def ensure_parquet_tables(
-    raw_paths: dict[str, Path], table_dir: Path | str | Any | None = None
+    raw_paths: dict[str, Path], table_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
     """One parquet per ChEMBL table. The untarred ``.db`` is deleted once the tables
-    are recorded in ``_tables.json`` (see :func:`fairfetched.utils.raw.write_manifest`),
-    and later calls return from that manifest without untarring."""
-    sql_tar_gz_path = raw_paths["sql_db"]
-    if table_dir is None:
-        table_dir = Path(sql_tar_gz_path).parent / "extracted"
-    table_dir = Path(table_dir)
+    are recorded in ``_tables.json`` (:func:`fairfetched.utils.raw.record_tables`);
+    later calls return the recorded tables without untarring. ``force`` deletes the
+    tables and makes them again."""
+    sql_tar_gz_path = Path(raw_paths["sql_db"])
+    table_dir = Path(table_dir or sql_tar_gz_path.parent.parent / "parquet")
     table_dir.mkdir(exist_ok=True, parents=True)
 
-    if tables := raw.read_manifest(table_dir):
+    if force:
+        raw.delete_tables(table_dir, table_dir.glob("*.parquet"))
+    if tables := raw.recorded_tables(table_dir):
         return tables
 
     raw_sql = ensure_untarred_sqlite(sql_tar_gz_path)
-    tables = raw.write_manifest(
+    tables = raw.record_tables(
         table_dir, ensure_sqlite_db_to_parquets(raw_sql, cache_dir=table_dir)
     )
     raw_sql.unlink()
@@ -94,11 +93,7 @@ def ensure_parquet_tables(
 
 def _clean(lf: pl.LazyFrame) -> pl.LazyFrame:
     """Lowercase columns; NaN and empty strings become null. Applied on scan."""
-    return (
-        lf.pipe(lowercase_columns)
-        .fill_nan(None)
-        .with_columns(pl.col(pl.String).replace({"": None}))
-    )
+    return lf.pipe(lowercase_columns).fill_nan(None).pipe(null_empty_strings)
 
 
 cleanly_scan_parquet_tables = partial(raw.scan_parquets, clean=_clean)

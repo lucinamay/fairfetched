@@ -1,19 +1,14 @@
-"""Papyrus dataset utilities for downloading, cleaning, and joining bioactivity and protein data.
-
-This module provides functions to ensure the presence of raw and cleaned Papyrus dataset files,
-and defines the Papyrus_57 database configuration.
-"""
+"""Papyrus: bioactivity and protein tables of each release, from Zenodo."""
 
 import warnings
 from functools import partial
 from pathlib import Path
-from typing import Any
 
 import polars as pl
 
 from fairfetched.utils import (
     BASE_DIR,
-    ensure_url,
+    ensure_known_version,
     file_suffix_from_url,
     lowercase_columns,
     raw,
@@ -65,21 +60,19 @@ def latest() -> str:
 
 
 def source_urls(version: str) -> dict[str, str]:
-    return PAPYRUS_VERSIONS[canonical_version(version)]
+    version = canonical_version(version)
+    return PAPYRUS_VERSIONS[ensure_known_version(version, PAPYRUS_VERSIONS)]
 
 
 def ensure_raw_files(
-    version: str, raw_dir: Path | str | Any | None = None
+    version: str, raw_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
-    """Download if missing, return path to raw file."""
-    if raw_dir is None:
-        raw_dir = BASE_DIR / "papyrus" / canonical_version(version) / "raw"
-    raw_dir = Path(raw_dir)
-
-    return {
-        name: ensure_url(url=url, path=raw_dir / f"{name}{file_suffix_from_url(url)}")
-        for name, url in source_urls(version).items()
-    }
+    """Download each raw file as ``<name>.<ext>``; skip if already present."""
+    version = canonical_version(version)
+    urls = source_urls(version)
+    raw_dir = Path(raw_dir or BASE_DIR / "papyrus" / version / "raw")
+    filenames = {n: f"{n}{file_suffix_from_url(url)}" for n, url in urls.items()}
+    return raw.ensure_raw_files(urls, raw_dir, force, filenames)
 
 
 def _scan_raw(name: str, path: Path) -> pl.LazyFrame:
@@ -141,9 +134,9 @@ def help() -> None:
     print("""
         Example usage:
         ```
-        raw = ensure_raw_files("2024.09.2")
-        tables = cleanly_scan_parquet_tables(raw)
-        views = build_views(tables)
+        raw_paths = ensure_raw_files("2024.09.2")
+        parquet_paths = ensure_parquet_tables(raw_paths)
+        views = build_views(parquet_paths)
         views["full"].sink_parquet("output.parquet")
         ```
         """)

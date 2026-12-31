@@ -117,5 +117,5 @@ class TestSourceUrls:
 
         monkeypatch.setattr(ncit, "_read_json", listing)
         assert ncit.source_urls("25.12e")["thesaurus"].endswith(key)
-        with pytest.raises(ValueError, match="no Thesaurus_25.12z"):
+        with pytest.raises(ValueError, match="unknown version '25.12z'"):
             ncit.source_urls("25.12z")

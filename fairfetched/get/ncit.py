@@ -3,15 +3,22 @@ UNIIs. No published checksum."""
 
 import json
 import re
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import BASE_DIR, ensure_url, manifest, raw
+from fairfetched.utils import (
+    BASE_DIR,
+    checksums,
+    ensure_known_version,
+    ensure_url,
+    raw,
+    read_url,
+)
 from fairfetched.utils.polars import collapse_names
 
 NCIT_DIR = BASE_DIR / "ncit"
@@ -23,8 +30,7 @@ _RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
 
 def _read_json(path: str) -> dict:
-    with urllib.request.urlopen(_BASE_URL + path) as resp:
-        return json.loads(resp.read())
+    return json.loads(read_url(_BASE_URL + path))
 
 
 def _subfolders(folder: str) -> list[str]:
@@ -55,6 +61,7 @@ def source_urls(version: str) -> dict[str, str]:
         listing = _read_json(f"folder?folder={key}")
         if any(f["Key"] == key + file for f in listing.get("Contents") or []):
             return {"thesaurus": _BASE_URL + key + file}
+    ensure_known_version(version, available_versions())
     raise ValueError(f"the NCIt archive has no {file}")
 
 
@@ -67,11 +74,18 @@ def ensure_raw_files(
     """Download the OWL zip, or check that the one on disk is unchanged."""
     version = str(version)
     raw_dir = Path(raw_dir or NCIT_DIR / version / "raw")
+    checksums_path = checksums.local_path(raw_dir)
     path = raw_dir / f"Thesaurus_{version}.OWL.zip"
     if force or not path.exists():
-        ensure_url(source_urls(version)["thesaurus"], path, force=force)
+        check = partial(
+            checksums.verify_download,
+            name="thesaurus",
+            checksums_path=checksums_path,
+            version=version,
+        )
+        ensure_url(source_urls(version)["thesaurus"], path, force=force, check=check)
     paths = {"thesaurus": path}
-    manifest.write_or_verify(paths, raw_dir / "_manifest.json", version=version)
+    checksums.write_or_verify(paths, checksums_path, version=version)
     return paths
 
 
@@ -88,8 +102,9 @@ def _iter_elements(path: Path) -> Iterator[ET.Element]:
                 root.clear()
 
 
-def _iri(tag: str) -> str:
-    """``{namespace#}local`` -> ``namespace#local``"""
+def _tag_to_iri(tag: str) -> str:
+    """ElementTree's ``{namespace#}local`` -> ``namespace#local``, the IRI (web address
+    used as an identifier) that names it in OWL."""
     return tag[1:].replace("}", "", 1)
 
 
@@ -100,13 +115,15 @@ def _split_child(child: ET.Element) -> tuple[str, str | None, str | None, str | 
     if unknown := child.attrib.keys() - {resource, datatype}:
         raise ValueError(f"unexpected attributes {unknown} on {child.tag}")
     value = None if len(child) else child.text
-    return _iri(child.tag), value, child.get(resource), child.get(datatype)
+    return _tag_to_iri(child.tag), value, child.get(resource), child.get(datatype)
 
 
 def _property_rows(elem: ET.Element) -> Iterator[tuple]:
+    """row: one property of ``elem``, none for an axiom. Clears the ``tail`` of each
+    child, which ``ET.tostring`` would otherwise add to ``xml``."""
     if elem.tag == f"{{{_OWL}}}Axiom":
         return
-    entity = (_iri(elem.tag), elem.attrib[f"{{{_RDF}}}about"])
+    entity = (_tag_to_iri(elem.tag), elem.attrib[f"{{{_RDF}}}about"])
     for child in elem:
         child.tail = None
         xml = ET.tostring(child, encoding="unicode") if len(child) else None
@@ -116,6 +133,7 @@ def _property_rows(elem: ET.Element) -> Iterator[tuple]:
 
 
 def _axiom_rows(elem: ET.Element) -> Iterator[tuple]:
+    """row: the axiom ``elem``, none for any other element."""
     if elem.tag != f"{{{_OWL}}}Axiom":
         return
     if any(len(child) for child in elem):
@@ -161,7 +179,7 @@ def _scan_owl(table: str, path: Path) -> pl.LazyFrame:
 
 
 def ensure_parquet_tables(
-    raw_paths: dict[str, Path], table_dir: Path | str | None = None
+    raw_paths: dict[str, Path], table_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
     """Every element of the OWL file, with IRIs and values verbatim, in two tables.
 
@@ -175,6 +193,7 @@ def ensure_parquet_tables(
     return raw.ensure_parquet_tables(
         dict.fromkeys(("property", "axiom"), raw_paths["thesaurus"]),
         table_dir,
+        force,
         scanner=_scan_owl,
     )
 

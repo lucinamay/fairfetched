@@ -1,7 +1,7 @@
 # fairfetched
 
 data APIs for reproducible data fetching in cheminformatics in line with FAIR principles.
-the tool is designed such that all raw data is downloaded and kept in one central place (i.e. CHEMBL 37 as the original .db files), and the user has a fast, lightweight, intuitive API to filter / query the data as required for any particular project.
+the tool is designed such that all raw data is downloaded and kept in one central place (e.g. ChEMBL 37 as the original `.tar.gz`), and the user has a fast, lightweight, intuitive API to filter / query the data as required for any particular project.
 
 # installation
 
@@ -18,7 +18,7 @@ you can download Chembl or Papyrus through:
 ```python
 from fairfetched.get import Chembl, Papyrus
 
-# Download the latest ChEMBL release (saves to ~/.data/chembl/<version>)
+# Download the latest ChEMBL release, or open it if it is already on disk
 db = Chembl.from_latest()
 
 # Raw source tables: db.tables.molecule_dictionary or db.lfs["molecule_dictionary"] (both LazyFrames)
@@ -27,24 +27,38 @@ db = Chembl.from_latest()
 # Raw download paths: db.raw_paths
 ```
 
-### licensed and dated-version sources
+Every dataset has the same functions:
 
-`DrugBank` is licence-gated, so there is no download: register your own licensed XML once, then open it.
-PubChem serves only its current build, so `PubchemCompound` and `PubchemBioassay` versions are dates. Open a
-version that PubChem no longer serves, but whose raw files are still on disk, with `from_local_cache`.
+```python
+Chembl.available_versions()              # versions of the source, oldest first
+Chembl.local_versions()                  # versions on disk
+Chembl.from_version("36")                # an unknown version raises a ValueError that lists the available ones
+Chembl.from_version("36", force=True)    # download the raw files and make the Parquet tables again
+```
+
+Data is saved in `<folder>/<dataset>/<version>`, with the downloaded files in `raw/` and the tables in `parquet/`.
+`<folder>` is `$FAIRFETCHED_HOME`, else `$PYSTOW_HOME`, else `~/.data`.
+
+### DrugBank and PubChem
+
+DrugBank is licence-gated, so there is no download: register your own licensed XML once, then open it.
+PubChem serves only its current build, so `PubchemCompound` and `PubchemBioassay` versions are dates. `from_version`
+also opens an older version that is on disk. Only if that version has no `raw/_checksums.json`, because an older
+fairfetched downloaded it, use `from_local_cache`.
 
 ```python
 from fairfetched.get import Drugbank, PubchemBioassay
 
 db = Drugbank.from_xml("drugbank_all_full_database.xml.zip")   # register once, then Drugbank.from_version(...)
-db = PubchemBioassay.from_local_cache("20260929")              # on disk, no longer served by PubChem
+db = PubchemBioassay.from_local_cache("20260929")              # on disk without checksums, no longer served by PubChem
 ```
 
 ### drug names
 
 `Gsrs` (FDA/NCATS substance register) and `Ncit` (NCI Thesaurus) keep every field of the source in `db.tables`.
 `db.view.names` has one row per substance and lower-cased name, with a `name_type` (`INN`, `USAN`, `research_code`,
-`brand`, `preferred`, `synonym`, `systematic`). `Gsrs` adds lists of ChEMBL, DrugBank and NCIt ids; `Ncit` has the UNII.
+`brand`, `preferred`, `synonym`, `systematic`; NCIt does not mark `INN` and `USAN`). A name with several types keeps the
+first of these. `Gsrs` adds lists of ChEMBL, DrugBank and NCIt ids; `Ncit` has the UNII.
 
 ```python
 from fairfetched.get import Gsrs, Ncit
@@ -71,16 +85,20 @@ print(db.bibtex)         # copy, then Zotero: File > Import from Clipboard
 `license` records what the source said on `last_checked`; terms can change, so check `statement_url` before you
 reuse or redistribute data. If no standard licence was found, `name` is `"unknown"` and `url` is `None`.
 
-### provenance
+### checksums
 
-`db.upstream_verified` (read-only) says whether the raw files matched the checksums their publisher provides:
+A checksum shows whether a file has changed. Opening a dataset raises if a raw file no longer matches its checksum, and
+a new download that does not match never replaces the file on disk.
+`db.checksum_source` says who made the checksums:
 
-- `True`  — they matched (PubChem downloads).
-- `False` — there was nothing to compare with: `Drugbank.from_xml`, PubChem `from_local_cache`, `Gsrs` and `Ncit`.
-- `None`  — not recorded: all other sources, or files cached before fairfetched kept track of this.
+- `"publisher"`: the source itself (PubChem downloads).
+- `"fairfetched"`: shipped with this package (`Sider`, `Toxcast`).
+- `"local"`: made on your computer the first time, so they only show later changes (`Gsrs`, `Ncit`, `Drugbank`, and
+  PubChem versions first opened with `from_local_cache`).
+- `None`: there are none, so the raw files are not checked (`Chembl`, `Papyrus`, `Adrecs`, `AdrecsTarget`).
 
-For `True` and `False`, `raw/_manifest.json` lists the SHA256 of each file, and opening the dataset raises if a file has
-changed since.
+The `"publisher"` and `"local"` checksums are in `raw/_checksums.json`. Older versions called this file `_manifest.json`;
+rename it if you get an error about it.
 
 ### examples of how to use the LazyFrames:
 
@@ -345,7 +363,7 @@ which splitter answers which question is covered by the chemsplit README's
     - [x] remove the need for storing uncompressed .db (`_tables.json` lists the finished tables)
 - [ ] reproducion from downloaded raw file
 - [ ] reproducible molecular (and protein?) standardisation
-- [ ] automated time-url logging and manifest files
+- [ ] automated time-url logging and checksum files
 - [ ] well-organised logging
 - [ ] dependency minimisation
 - [x] other database support

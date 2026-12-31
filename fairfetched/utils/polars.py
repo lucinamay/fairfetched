@@ -18,12 +18,17 @@ def lowercase_columns(df: pl.LazyFrame) -> pl.LazyFrame:
     return df.select(pl.all().name.to_lowercase())
 
 
+def null_empty_strings(lf: pl.LazyFrame) -> pl.LazyFrame:
+    """``""`` to null in top-level String columns; nested fields keep ``""``."""
+    return lf.with_columns(pl.col(pl.String).replace({"": None}))
+
+
 def collapse_names(lf: pl.LazyFrame, key: str) -> pl.LazyFrame:
     """row: one ``name_lower`` of one substance (``key``); name, name_type, is_preferred
 
     ``name_lower`` is lower-cased with whitespace collapsed, for exact lookup. Of the
     spellings and name types that share it, the first type listed here is kept."""
-    name_types = [
+    name_types_by_priority = [
         "INN",
         "USAN",
         "research_code",
@@ -38,7 +43,7 @@ def collapse_names(lf: pl.LazyFrame, key: str) -> pl.LazyFrame:
             .str.to_lowercase()
             .str.replace_all(r"\s+", " ")
             .str.strip_chars(),
-            pl.col("name_type").cast(pl.Enum(name_types)),
+            pl.col("name_type").cast(pl.Enum(name_types_by_priority)),
         )
         .filter(pl.col("name_lower") != "")
         .sort("name_type", "name")

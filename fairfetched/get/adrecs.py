@@ -9,7 +9,7 @@ from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import BASE_DIR, ensure_url, raw
+from fairfetched.utils import BASE_DIR, ensure_known_version, raw
 
 _lg = lg.getLogger(__name__)
 
@@ -62,20 +62,15 @@ def latest() -> str:
 
 
 def source_urls(version: str) -> dict[str, str]:
-    return ADRECS_VERSIONS[str(version)]
+    return ADRECS_VERSIONS[ensure_known_version(version, ADRECS_VERSIONS)]
 
 
 def ensure_raw_files(
     version: str, raw_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
     """Download each raw file under its original name; skip if already present."""
-    if raw_dir is None:
-        raw_dir = ADRECS_DIR / version / "raw"
-    raw_dir = Path(raw_dir)
-    return {
-        name: ensure_url(url, raw_dir / url.split("/")[-1], force=force)
-        for name, url in source_urls(version).items()
-    }
+    raw_dir = Path(raw_dir or ADRECS_DIR / str(version) / "raw")
+    return raw.ensure_raw_files(source_urls(version), raw_dir, force)
 
 
 def _clean(lf: pl.LazyFrame) -> pl.LazyFrame:
@@ -102,18 +97,25 @@ def build_views(parquet_paths: dict[str, Path]) -> dict[str, pl.LazyFrame]:
 
     - ``drugs``: drug identifiers/xrefs (``drug`` table verbatim)
     - ``adrs``: ADR ontology (``adr`` table verbatim)
-    - ``drug_adr``: every drug-ADR pair with drug xrefs, ADR ontology row and
-      the FAERS severity/frequency numbers where ADReCS quantified them
+    - ``drug_adr``: one row per drug-ADR pair, with drug xrefs, ADR ontology and
+      the FAERS severity/frequency numbers where ADReCS quantified them.
+      ``adr_hierarchical`` is a list: an ADR can have several places in the ontology
     """
     lfs = cleanly_scan_parquet_tables(parquet_paths)
     quant = lfs["drug_adr_quant"].select(
         "drug_id", "adr_id", "adr_severity_grade_faers", "adr_frequency_faers"
     )
+    adr = (
+        lfs["adr"]
+        .group_by("adr_id", "adr_synonyms", "meddra_code")
+        .agg(pl.col("adr_hierarchical").sort())
+    )
+    drug = lfs["drug"].drop("drug_name")
     drug_adr = (
         lfs["drug_adr"]
-        .join(lfs["drug"].drop("drug_name"), on="drug_id", how="left")
-        .join(lfs["adr"].drop("adr_term"), on="adr_id", how="left")
-        .join(quant, on=["drug_id", "adr_id"], how="left")
+        .join(drug, on="drug_id", how="left", validate="m:1")
+        .join(adr, on="adr_id", how="left", validate="m:1")
+        .join(quant, on=["drug_id", "adr_id"], how="left", validate="m:1")
     )
     return {"drugs": lfs["drug"], "adrs": lfs["adr"], "drug_adr": drug_adr}
 

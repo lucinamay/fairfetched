@@ -211,7 +211,7 @@ class TestTrack:
         assert captured.err == ""
 
 
-class TestChemblTablesManifest:
+class TestChemblRecordedTables:
     @pytest.fixture
     def raw_paths(self, sample_sqlite_db, temp_dir):
         archive = temp_dir / "sql_db.tar.gz"
@@ -240,7 +240,7 @@ class TestChemblTablesManifest:
             "test_table"
         ].is_file()
 
-    def test_interrupted_run_writes_no_manifest(self, raw_paths, temp_dir):
+    def test_interrupted_run_records_no_tables(self, raw_paths, temp_dir):
         with (
             mock.patch.object(
                 chembl, "ensure_sqlite_db_to_parquets", side_effect=RuntimeError

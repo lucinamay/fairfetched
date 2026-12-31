@@ -1,5 +1,5 @@
 """SIDER source: offline checks on the consolidation, the joins, and the
-committed manifest. No download."""
+shipped checksums. No download."""
 
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from fairfetched.get import sider
-from fairfetched.utils import manifest
+from fairfetched.utils import checksums
 
 _FREQ = pl.DataFrame(
     {
@@ -105,13 +105,13 @@ class TestViews:
         assert se["drug_name"].to_list() == ["carnitine"]
 
 
-class TestCommittedManifest:
+class TestShippedChecksums:
     def test_covers_every_source_file(self):
-        recorded = json.loads(sider._MANIFEST_PATH.read_text())["files"]
+        recorded = json.loads(sider._CHECKSUMS_PATH.read_text())["files"]
         assert set(recorded) == set(sider._FILES)
 
-    def test_flags_a_drifted_file(self, tmp_path):
+    def test_changed_file_raises(self, tmp_path):
         bogus = tmp_path / "drug_names.tsv"
         bogus.write_text("not the real drug_names file")
-        with pytest.raises(ValueError, match="differ from those listed"):
-            manifest.verify({"drug_names": bogus}, sider._MANIFEST_PATH)
+        with pytest.raises(ValueError, match="differ from sider.json"):
+            checksums.verify({"drug_names": bogus}, sider._CHECKSUMS_PATH)

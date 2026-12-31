@@ -1,7 +1,4 @@
-"""DrugBank, from your own licensed XML: four nested tables holding everything but
-``ahfs-codes`` and ``products/ndc-id``, which are empty on every drug. To parse the XML
-again, delete the version's ``parquet`` folder.
-"""
+"""DrugBank, from your own licensed XML: four nested tables holding every field."""
 
 import gzip
 import logging as lg
@@ -14,14 +11,14 @@ from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import BASE_DIR, manifest, raw
+from fairfetched.utils import BASE_DIR, checksums, raw
+from fairfetched.utils.polars import null_empty_strings
 
 _lg = lg.getLogger(__name__)
 
 DRUGBANK_DIR = BASE_DIR / "drugbank"
 
-_MANIFEST_NAME = "_manifest.json"
-_DRIFT_MSG = (
+_CHANGED_HINT = (
     "the registered DrugBank cache changed on disk. Re-register from your "
     "licensed source with Drugbank.from_xml(path, version=..., force=True)."
 )
@@ -86,24 +83,25 @@ def register(
     raw_dir: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Path]:
-    """Gzip the licensed XML into the data dir and write its manifest. An existing
+    """Gzip the licensed XML into the data dir and write its checksum. An existing
     copy is verified and returned unless ``force``."""
     xml_path = Path(xml_path).expanduser()
     version = str(version) if version else version_of(xml_path)
     raw_dir = Path(raw_dir or DRUGBANK_DIR / version / "raw")
     gz = raw_dir / "full_database.xml.gz"
     paths = {"full_database": gz}
+    checksums_path = checksums.local_path(raw_dir)
     if gz.exists() and not force:
-        manifest.verify(paths, raw_dir / _MANIFEST_NAME, _DRIFT_MSG)
+        checksums.verify(paths, checksums_path, _CHANGED_HINT)
         return paths
 
     raw_dir.mkdir(parents=True, exist_ok=True)
-    with _uncompressed_stream(xml_path) as src, gzip.open(gz, "wb") as out:
+    part = gz.with_name(gz.name + ".part")  # replaces the old copy once complete
+    with _uncompressed_stream(xml_path) as src, gzip.open(part, "wb") as out:
         shutil.copyfileobj(src, out, 1 << 20)
+    part.replace(gz)
 
-    manifest.write(
-        paths, raw_dir / _MANIFEST_NAME, version=version, upstream_verified=False
-    )
+    checksums.write(paths, checksums_path, version=version, checksum_source="local")
     _lg.info(
         f"registered DrugBank {version}: {xml_path} -> {gz} ({gz.stat().st_size} B gz)"
     )
@@ -113,15 +111,11 @@ def register(
 def ensure_raw_files(
     version: str,
     raw_dir: Path | str | None = None,
-    xml_path: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Path]:
-    """Return the registered ``full_database.xml.gz``. Registers it first if
-    ``xml_path`` is given; raises with instructions if the cache is absent and no
-    path is supplied."""
-    if xml_path is not None:
-        return register(xml_path, version, raw_dir, force=force)
-    raw_dir = Path(raw_dir or DRUGBANK_DIR / version / "raw")
+    """The ``full_database.xml.gz`` saved by :func:`register`; raises with instructions
+    if there is none. ``force`` has no effect, since DrugBank is not downloaded."""
+    raw_dir = Path(raw_dir or DRUGBANK_DIR / str(version) / "raw")
     paths = {"full_database": raw_dir / "full_database.xml.gz"}
     if not paths["full_database"].exists():
         raise FileNotFoundError(
@@ -129,7 +123,7 @@ def ensure_raw_files(
             f"{_RELEASES_URL} under your licence and register it with "
             f"Drugbank.from_xml(path, version='{version}')."
         )
-    manifest.verify(paths, raw_dir / _MANIFEST_NAME, _DRIFT_MSG)
+    checksums.verify(paths, checksums.local_path(raw_dir), _CHANGED_HINT)
     return paths
 
 
@@ -139,6 +133,7 @@ _BOX = frozenset(
     {
         "actions",
         "affected-organisms",
+        "ahfs-codes",
         "articles",
         "atc-codes",  # has @code => record
         "attachments",
@@ -361,7 +356,7 @@ def ensure_parquet_tables(
 ) -> dict[str, Path]:
     """Stream-parse the gzipped XML into four Parquet tables. Untouched values;
     cleaning happens on scan. Skipped if ``_tables.json`` lists all four and
-    their sizes still match (:func:`fairfetched.utils.raw.write_manifest`).
+    their sizes still match (:func:`fairfetched.utils.raw.record_tables`).
 
     ``drug`` is the main table: one row per drug carrying every block that hangs off
     exactly one drug as a ``List(Struct)`` column, plus a foreign key to each
@@ -379,7 +374,7 @@ def ensure_parquet_tables(
     dests["drug_drug"] = table_dir / "drug_drug"  # a directory of part-files
     if (
         not force
-        and (recorded := raw.read_manifest(table_dir))
+        and (recorded := raw.recorded_tables(table_dir))
         and dests.keys() <= recorded.keys()
     ):
         return dests
@@ -442,29 +437,23 @@ def ensure_parquet_tables(
             staged[name], compression="zstd"
         )
 
-    # the old manifest would list sizes of tables about to be replaced; an
+    # the old _tables.json would list sizes of tables about to be replaced; an
     # interruption mid-swap must not leave it behind to raise a false size error
-    (table_dir / raw.MANIFEST).unlink(missing_ok=True)
+    (table_dir / raw.TABLES_FILE).unlink(missing_ok=True)
     # drug.parquet last: until it lands, the all-exist check above re-parses
     dests["drug"].unlink(missing_ok=True)
     shutil.rmtree(dests["drug_drug"], ignore_errors=True)
     for t in ("drug_drug", "biomolecule", "pathway", "drug"):
         staged[t].replace(dests[t])
     staging.rmdir()
-    return raw.write_manifest(table_dir, dests)
+    return raw.record_tables(table_dir, dests)
 
 
 # -- scan / view --------------------------------------------------------
 
 
-def _clean(lf: pl.LazyFrame) -> pl.LazyFrame:
-    """Null empty strings in top-level String columns; nested fields keep ``""``.
-    Leaf text is already ``None`` when empty, so this reaches attribute columns
-    such as ``@type``. Applied on scan, never written to Parquet."""
-    return lf.with_columns(pl.col(pl.String).replace({"": None}))
-
-
-cleanly_scan_parquet_tables = partial(raw.scan_parquets, clean=_clean)
+# leaf text is already None when empty; this reaches attribute columns such as @type
+cleanly_scan_parquet_tables = partial(raw.scan_parquets, clean=null_empty_strings)
 
 
 def build_views(parquet_paths: dict[str, Path]) -> dict[str, pl.LazyFrame]:

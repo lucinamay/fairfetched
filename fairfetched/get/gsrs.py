@@ -1,56 +1,41 @@
 """FDA/NCATS GSRS, the public UNII register: one gzipped NDJSON dump per release, one
 substance per line, no published checksum."""
 
-import gzip
 import re
-import urllib.error
-import urllib.request
 from functools import partial
 from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import BASE_DIR, ensure_url, manifest, raw
-from fairfetched.utils.polars import collapse_names
+from fairfetched.utils import (
+    BASE_DIR,
+    checksums,
+    ensure_known_version,
+    ensure_url,
+    raw,
+    read_url,
+)
+from fairfetched.utils.files import is_complete_gzip
+from fairfetched.utils.polars import collapse_names, null_empty_strings
 
 GSRS_DIR = BASE_DIR / "gsrs"
 _BASE_URL = "https://gsrs.ncats.nih.gov/"
 
 
-def _listed_versions() -> list[str]:
-    """Release dates in the GSRS web app's script, newest first."""
-
-    def read(url: str) -> str:
-        with urllib.request.urlopen(url) as resp:
-            return resp.read().decode()
-
-    script = re.findall(r'src="(main\.[0-9a-f]+\.js)"', read(_BASE_URL))
+def available_versions() -> tuple[str, ...]:
+    """Every release named in the GSRS web app's script. GSRS removes older files: on
+    2026-12-31 those before 2025-03-06 could no longer be downloaded."""
+    script = re.findall(r'src="(main\.[0-9a-f]+\.js)"', read_url(_BASE_URL))
     if len(script) != 1:
         raise ValueError(f"expected 1 main script on {_BASE_URL}, got {script}")
     dates = re.findall(
-        r'"dump-public-(\d{4}-\d{2}-\d{2})\.gsrs"', read(_BASE_URL + script[0])
+        r'"dump-public-(\d{4}-\d{2}-\d{2})\.gsrs"', read_url(_BASE_URL + script[0])
     )
-    return sorted(set(dates), reverse=True)
-
-
-def available_versions() -> tuple[str, ...]:
-    """Releases that can be downloaded, oldest first. GSRS lists every release since
-    2019 but has removed the older files, so stop at the first missing one."""
-    served = []
-    for version in _listed_versions():
-        url = source_urls(version)["substance"]
-        try:
-            urllib.request.urlopen(urllib.request.Request(url, method="HEAD")).close()
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
-                raise
-            break
-        served.append(version)
-    return tuple(reversed(served))
+    return tuple(sorted(set(dates)))
 
 
 def latest() -> str:
-    return _listed_versions()[0]
+    return available_versions()[-1]
 
 
 def source_urls(version: str) -> dict[str, str]:
@@ -60,17 +45,6 @@ def source_urls(version: str) -> dict[str, str]:
 # -- fetch / consolidate / view ---------------------------------------------
 
 
-def _check_gzip(path: Path) -> None:
-    """GSRS sends no Content-Length, so only the gzip trailer shows a truncated download."""
-    try:
-        with gzip.open(path, "rb") as fh:
-            while fh.read(1 << 24):
-                pass
-    except (EOFError, gzip.BadGzipFile) as e:
-        path.unlink()
-        raise OSError(f"incomplete download removed: {path}; retry") from e
-
-
 def ensure_raw_files(
     version: str, raw_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
@@ -78,32 +52,45 @@ def ensure_raw_files(
     version = str(version)
     raw_dir = Path(raw_dir or GSRS_DIR / version / "raw")
     url = source_urls(version)["substance"]
-    manifest_path = raw_dir / "_manifest.json"
-    paths = {"substance": ensure_url(url, raw_dir / url.split("/")[-1], force=force)}
-    if force or not manifest_path.exists():
-        _check_gzip(paths["substance"])
-    manifest.write_or_verify(paths, manifest_path, version=version)
+    path = raw_dir / url.split("/")[-1]
+    checksums_path = checksums.local_path(raw_dir)
+    if force or not path.exists():
+        ensure_known_version(version, available_versions())
+        check = partial(
+            _raise_if_truncated_or_changed,
+            checksums_path=checksums_path,
+            version=version,
+        )
+        ensure_url(url, path, force=force, check=check)
+    paths = {"substance": path}
+    checksums.write_or_verify(paths, checksums_path, version=version)
     return paths
 
 
+def _raise_if_truncated_or_changed(
+    path: Path, checksums_path: Path, version: str
+) -> None:
+    """Check a new dump. GSRS sends no Content-Length, so only reading the file to its
+    end shows that it is complete."""
+    if not is_complete_gzip(path):
+        raise OSError(f"incomplete download of GSRS {version}; retry")
+    checksums.verify_download(path, "substance", checksums_path, version=version)
+
+
 def ensure_parquet_tables(
-    raw_paths: dict[str, Path], table_dir: Path | str | None = None
+    raw_paths: dict[str, Path], table_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
     """``substance``: one row per substance, every field of the dump, nested as in
     the JSON. The schema is inferred from all records, so no late field is lost."""
     return raw.ensure_parquet_tables(
         raw_paths,
         table_dir,
+        force,
         scanner=lambda _, path: pl.scan_ndjson(path, infer_schema_length=None),
     )
 
 
-def _clean(lf: pl.LazyFrame) -> pl.LazyFrame:
-    """Null empty strings in top-level String columns. Applied on scan."""
-    return lf.with_columns(pl.col(pl.String).replace({"": None}))
-
-
-cleanly_scan_parquet_tables = partial(raw.scan_parquets, clean=_clean)
+cleanly_scan_parquet_tables = partial(raw.scan_parquets, clean=null_empty_strings)
 
 
 def _primary_codes(system: str, pattern: str) -> pl.Expr:

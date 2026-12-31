@@ -19,9 +19,8 @@ VERSIONS = [v for v in chembl.available_versions() if float(v.replace("_", "."))
 
 def fetch_schema_doc(version: str) -> str | None:
     """Fetch schema_documentation.txt for a version using the correct naming pattern."""
-    # Use _format_version to parse and validate
     try:
-        formatted = chembl._format_version(version)
+        formatted = chembl.canonical_version(version)
         v_num = float(formatted.replace("_", "."))
     except (ValueError, TypeError):
         print(f"  ✗ v{version}: invalid version format")

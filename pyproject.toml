@@ -53,7 +53,7 @@ pythonVersion = "3.11"
 
 [tool.setuptools]
 package-dir = {"" = "."}
-package-data = {"fairfetched.get" = ["manifests/*.json", "citations/*.bib", "_demo/*/*.parquet"]}
+package-data = {"fairfetched.get" = ["checksums/*.json", "citations/*.bib", "_demo/*/*.parquet"]}
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -2,6 +2,7 @@
 
 import gzip
 import json
+from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
@@ -90,6 +91,17 @@ def views(dump):
     return gsrs.build_views(gsrs.ensure_parquet_tables({"substance": dump}))
 
 
+def test_versions_are_read_from_the_web_app(monkeypatch):
+    script = '"dump-public-2026-08-06.gsrs","dump-public-2019-04-03.gsrs"'
+    pages = {
+        gsrs._BASE_URL: '<script src="main.0a1b.js">',
+        gsrs._BASE_URL + "main.0a1b.js": script,
+    }
+    monkeypatch.setattr(gsrs, "read_url", pages.__getitem__)
+    assert gsrs.available_versions() == ("2019-04-03", "2026-08-06")
+    assert gsrs.latest() == "2026-08-06"
+
+
 class TestTable:
     def test_every_field_is_kept(self, dump):
         out = gsrs.ensure_parquet_tables({"substance": dump})
@@ -132,15 +144,22 @@ class TestViews:
 class TestRawFiles:
     def test_changed_file_raises_on_reopening(self, dump):
         paths = gsrs.ensure_raw_files("2000-01-01", dump.parent)
-        recorded = json.loads((dump.parent / "_manifest.json").read_text())
-        assert recorded["upstream_verified"] is False
+        recorded = json.loads((dump.parent / "_checksums.json").read_text())
+        assert recorded["checksum_source"] == "local"
         assert gsrs.ensure_raw_files("2000-01-01", dump.parent) == paths
         dump.write_bytes(gzip.compress(b"other"))
         with pytest.raises(ValueError, match="restore the original files"):
             gsrs.ensure_raw_files("2000-01-01", dump.parent)
 
-    def test_truncated_download_is_removed(self, dump):
-        dump.write_bytes(dump.read_bytes()[:-20])
+    def test_truncated_download_is_refused(self, dump, tmp_path, monkeypatch):
+        response = MagicMock()
+        response.__enter__.return_value.getheader.return_value = None
+        response.__enter__.return_value.read.side_effect = [
+            dump.read_bytes()[:-20],
+            b"",
+        ]
+        monkeypatch.setattr("urllib.request.urlopen", lambda url: response)
+        monkeypatch.setattr(gsrs, "available_versions", lambda: ("2000-01-01",))
         with pytest.raises(OSError, match="incomplete download"):
-            gsrs.ensure_raw_files("2000-01-01", dump.parent)
-        assert list(dump.parent.iterdir()) == []
+            gsrs.ensure_raw_files("2000-01-01", tmp_path / "new")
+        assert list((tmp_path / "new").iterdir()) == []
