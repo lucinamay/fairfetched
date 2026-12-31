@@ -1,4 +1,4 @@
-"""DrugBank source: offline checks on register/pin, the streaming XML parse and
+"""DrugBank source: offline checks on registering, the streaming XML parse and
 the joins. No download. The XML fixture is invented (DrugBank is licensed); it
 only has to exercise the schema paths the parser walks."""
 

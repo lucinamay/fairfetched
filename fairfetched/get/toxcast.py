@@ -69,7 +69,7 @@ def source_urls(version: str) -> dict[str, str]:
 
 
 def write_manifest(version: str = "4.3") -> dict:
-    """Pin what Clowder serves now. Run by hand, then commit the manifest."""
+    """Make Clowder's current files the expected ones. Run by hand, then commit."""
     raw_paths = ensure_raw_files(version, force=True, verify=False)
     return manifest.write(raw_paths, _MANIFEST_PATH, toxcast_version=version)
 

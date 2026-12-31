@@ -29,7 +29,7 @@ _URLS: dict[str, str] = {
 _MD5_URLS = (_BASE_URL + "checksum.md5",)
 
 # polars holds a .gz in memory whole. Table -> uncompressed size as a multiple
-# of the .gz size: 17.9 GB from 3.0 GB in snapshot 20260929
+# of the .gz size: 17.9 GB from 3.0 GB in version 20260929
 _DECOMPRESS_FIRST = {"bioactivities": 5.9}
 
 EXCLUDED_SOURCES: tuple[str, ...] = (
@@ -103,7 +103,7 @@ _STRING_LISTS = ("bioassay_types", "protein_accessions", "uniprot_ids")
 _INTEGER_LISTS = ("gene_ids", "target_taxids", "taxonomy_ids", "cell_ids")
 
 
-latest = partial(_pubchem.snapshot_date, _URLS["bioactivities"])
+latest = partial(_pubchem.served_version, _URLS["bioactivities"])
 available_versions = partial(_pubchem.available_versions, _URLS["bioactivities"])
 
 
@@ -113,11 +113,14 @@ def source_urls(version: str) -> dict[str, str]:
 
 
 ensure_raw_files = partial(
-    _pubchem.ensure_snapshot,
+    _pubchem.ensure_raw_files,
     version_url=_URLS["bioactivities"],
     urls=_URLS,
     md5_urls=_MD5_URLS,
     root_dir=PUBCHEM_BIOASSAY_DIR,
+)
+from_local_cache = partial(
+    _pubchem.from_local_cache, urls=_URLS, root_dir=PUBCHEM_BIOASSAY_DIR
 )
 
 
@@ -187,13 +190,13 @@ def build_views(parquet_paths: dict[str, Path]) -> dict[str, pl.LazyFrame]:
     sources = lfs["bioassays"].select(pl.col("source_name").unique()).collect()
     if absent := sorted(set(EXCLUDED_SOURCES) - set(sources["source_name"])):
         raise ValueError(
-            f"{absent} deposit no assay in this snapshot; update EXCLUDED_SOURCES"
+            f"{absent} deposit no assay in this version; update EXCLUDED_SOURCES"
         )
     # checked here, not with join(validate=): that takes the 304M-row joins
     # off the streaming engine
     for table, key in (("bioassays", "aid"), ("sid_cid_smiles", "sid")):
         if lfs[table].select(pl.col(key).is_duplicated().any()).collect().item():
-            raise ValueError(f"{table}.{key} is not unique in this snapshot")
+            raise ValueError(f"{table}.{key} is not unique in this version")
     assays = lfs["bioassays"].remove(pl.col("source_name").is_in(EXCLUDED_SOURCES))
     uniprot_ids = (
         lfs["aid_target"]

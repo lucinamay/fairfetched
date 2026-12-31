@@ -1,6 +1,5 @@
-"""PubChem's rolling builds, labelled by a file's ``Last-Modified`` date.
-A local manifest pins each acquired build for offline reuse. Unpinned legacy
-caches must match the currently served date and upstream checksums before adoption.
+"""PubChem serves only its current build; a version is that build's ``Last-Modified`` date.
+Downloads are checked against PubChem's md5s, later calls against ``raw/_manifest.json``.
 """
 
 import tempfile
@@ -11,7 +10,7 @@ from pathlib import Path
 from fairfetched.utils import ensure_url, manifest
 
 
-def snapshot_date(url: str) -> str:
+def served_version(url: str) -> str:
     """``Last-Modified`` of ``url`` as ``YYYYMMDD``, from a HEAD request."""
     with urllib.request.urlopen(urllib.request.Request(url, method="HEAD")) as resp:
         return parsedate_to_datetime(resp.headers["Last-Modified"]).strftime("%Y%m%d")
@@ -19,7 +18,7 @@ def snapshot_date(url: str) -> str:
 
 def available_versions(version_url: str) -> tuple[str, ...]:
     """Only the current upstream build is available to download."""
-    return (snapshot_date(version_url),)
+    return (served_version(version_url),)
 
 
 def upstream_md5s(md5_urls: tuple[str, ...]) -> dict[str, str]:
@@ -32,7 +31,7 @@ def upstream_md5s(md5_urls: tuple[str, ...]) -> dict[str, str]:
     return md5s
 
 
-def ensure_snapshot(
+def ensure_raw_files(
     version: str,
     raw_dir: Path | str | None = None,
     force: bool = False,
@@ -42,21 +41,27 @@ def ensure_snapshot(
     md5_urls: tuple[str, ...],
     root_dir: Path,
 ) -> dict[str, Path]:
-    """Acquire PubChem's rolling build or reopen its verified local pin offline."""
+    """Download ``version`` if PubChem still serves it, or check the files on disk."""
     version = str(version)
     raw_dir = Path(raw_dir or root_dir / version / "raw")
     raw_dir.mkdir(parents=True, exist_ok=True)
     paths = {name: raw_dir / f"{name}.tsv.gz" for name in urls}
-    pin = raw_dir / "_manifest.json"
-    pinned = pin.exists()
+    manifest_path = raw_dir / "_manifest.json"
+    has_manifest = manifest_path.exists()
     todo = [name for name, path in paths.items() if force or not path.is_file()]
-    if (todo or not pinned) and snapshot_date(version_url) != version:
-        raise ValueError(f"PubChem no longer serves snapshot {version}.")
-    # Once pinned, SHA256 is authoritative, including for repairs/forced downloads.
-    checksums = {} if pinned else upstream_md5s(md5_urls)
+    if (todo or not has_manifest) and served_version(version_url) != version:
+        hint = (
+            ""
+            if todo
+            else " Its files are on disk, but PubChem's checksums for them are gone; "
+            "open them unchecked with from_local_cache."
+        )
+        raise ValueError(f"PubChem no longer serves version {version}.{hint}")
+    # A repaired or forced download must reproduce the files first downloaded.
+    checksums = {} if has_manifest else upstream_md5s(md5_urls)
     expected = (
-        pin
-        if pinned
+        manifest_path
+        if has_manifest
         else {
             "version": version,
             "files": {
@@ -73,13 +78,13 @@ def ensure_snapshot(
         manifest.verify(
             staged,
             expected,
-            "restore the pinned bytes; do not re-pin this snapshot.",
+            "restore the original files; deleting the manifest would hide the change.",
             strict=True,
-            algorithm="sha256" if pinned else "md5",
+            algorithm="sha256" if has_manifest else "md5",
             version=version,
         )
-        if not pinned and (
-            snapshot_date(version_url) != version
+        if not has_manifest and (
+            served_version(version_url) != version
             or upstream_md5s(md5_urls) != checksums
         ):
             raise ValueError(
@@ -87,6 +92,26 @@ def ensure_snapshot(
             )
         for name in todo:
             staged[name].replace(paths[name])
-    if not pinned:
-        manifest.write(paths, pin, version=version)
+    if not has_manifest:
+        manifest.write(paths, manifest_path, version=version, upstream_verified=True)
+    return paths
+
+
+def from_local_cache(
+    version: str,
+    raw_dir: Path | str | None = None,
+    *,
+    urls: dict[str, str],
+    root_dir: Path,
+) -> dict[str, Path]:
+    """Accept files on disk that PubChem no longer serves, unchecked: its md5s are gone
+    too. An existing manifest is kept. Raises if a file is missing."""
+    version = str(version)
+    raw_dir = Path(raw_dir or root_dir / version / "raw")
+    paths = {name: raw_dir / f"{name}.tsv.gz" for name in urls}
+    manifest_path = raw_dir / "_manifest.json"
+    if missing := sorted(name for name, path in paths.items() if not path.is_file()):
+        raise ValueError(f"Version {version} lacks {missing} in {raw_dir}.")
+    if not manifest_path.exists():
+        manifest.write(paths, manifest_path, version=version, upstream_verified=False)
     return paths

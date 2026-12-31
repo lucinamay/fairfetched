@@ -1,17 +1,5 @@
-"""ADReCS (Adverse Drug Reaction Classification System) source.
-
-Prefer the ``dataset.Adrecs`` wrapper; standalone use::
-
-    raw = ensure_raw_files("3.3")
-    tables = ensure_parquet_tables(raw)
-    views = build_views(tables)
-    views["drug_adr"].sink_parquet("adrecs_drug_adr.parquet")
-
-``pl.read_excel`` needs an Excel engine (``fastexcel``); add it to the project
-dependencies before running.
-
-ADReCSTarget license is https://creativecommons.org/licenses/by-nc-sa/4.0/, (see https://bioinf.xmu.edu.cn/ADReCS-Target/download.jsp)
-ADReCS itself does not state any license.
+"""ADReCS (Adverse Drug Reaction Classification System).
+Needs ``fairfetched[adrecs]`` to read ``.xlsx``.
 """
 
 import logging as lg
@@ -103,7 +91,9 @@ def _clean(lf: pl.LazyFrame) -> pl.LazyFrame:
 
 
 # the names ``dataset.Adrecs`` expects of a source module
-ensure_parquet_tables = raw.ensure_parquet_tables  # xlsx: first sheet only; ADReCS core files are single-sheet
+ensure_parquet_tables = (
+    raw.ensure_parquet_tables
+)  # xlsx: first sheet only; ADReCS core files are single-sheet
 cleanly_scan_parquet_tables = partial(raw.scan_parquets, clean=_clean)
 
 

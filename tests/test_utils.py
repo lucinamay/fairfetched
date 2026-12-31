@@ -224,9 +224,9 @@ class TestChemblTablesManifest:
         out = chembl.ensure_parquet_tables(raw_paths, temp_dir / "pq")
         assert list(out) == ["test_table"] and out["test_table"].is_file()
         assert not (temp_dir / "chembl_test.db").exists()
-        pinned = json.loads((temp_dir / "pq" / "_tables.json").read_text())
-        assert pinned["tables"] == {"test_table": "test_table.parquet"}
-        assert list(pinned["files"]) == ["test_table.parquet"]
+        recorded = json.loads((temp_dir / "pq" / "_tables.json").read_text())
+        assert recorded["tables"] == {"test_table": "test_table.parquet"}
+        assert list(recorded["files"]) == ["test_table.parquet"]
 
     def test_reload_needs_neither_archive_nor_db(self, raw_paths, temp_dir):
         first = chembl.ensure_parquet_tables(raw_paths, temp_dir / "pq")

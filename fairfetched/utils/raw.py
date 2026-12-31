@@ -13,7 +13,7 @@ from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import manifest as pins
+from fairfetched.utils import manifest
 from fairfetched.utils.ensure import check_disk_space
 
 _lg = lg.getLogger(__name__)
@@ -51,6 +51,13 @@ def read_manifest(
     if not path.exists():
         return {} if only_size_presence else None
     recorded = json.loads(path.read_text())
+    if "tables" not in recorded:  # old format: files keyed by table, not filename
+        files = recorded["files"]
+        recorded["tables"] = {table: f["filename"] for table, f in files.items()}
+        recorded["files"] = {f["filename"]: f for f in files.values()}
+        part = path.with_name(path.name + ".part")
+        part.write_text(json.dumps(recorded, indent=2) + "\n")
+        part.replace(path)
     tables = {t: table_dir / rel for t, rel in recorded["tables"].items()}
     present = {t: p for t, p in tables.items() if p.exists()}
     files = _files(table_dir, present)
@@ -64,7 +71,7 @@ def read_manifest(
                 f"to adopt the files as they are, or the table to rebuild it."
             )
     if hash_contents:
-        pins.verify(
+        manifest.verify(
             {rel: f for rel, f in files.items() if rel in recorded["files"]},
             path,
             strict=True,
@@ -84,7 +91,7 @@ def write_manifest(table_dir: Path | str, tables: dict[str, Path]) -> dict[str, 
     table_dir = Path(table_dir)
     path = table_dir / MANIFEST
     part = path.with_name(path.name + ".part")
-    pins.write(
+    manifest.write(
         _files(table_dir, tables),
         part,
         tables={t: str(p.relative_to(table_dir)) for t, p in tables.items()},
@@ -155,8 +162,8 @@ def ensure_parquet_tables(
 ) -> dict[str, Path]:
     """Stream each raw file into ``<table_dir>/<table>.parquet``, untouched; skip
     tables that exist and the ``readme`` entry. A table is written to ``.part`` and renamed, so an
-    interrupted run leaves no partial table. Finished tables are pinned in
-    ``_tables.json`` (:func:`write_manifest`); every later call checks their sizes.
+    interrupted run leaves no partial table. Later calls check the
+    table sizes listed in ``_tables.json`` (:func:`write_manifest`).
 
     ``scan_kwargs`` (per raw name) go to :func:`scan_raw` or to
     ``scanner(name, path, **kwargs)`` when supplied. ``scanner`` replaces

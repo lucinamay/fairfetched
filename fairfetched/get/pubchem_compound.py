@@ -31,7 +31,7 @@ _SCHEMAS: dict[str, dict[str, type[pl.DataType]]] = {
 _RENAMES = {"CID": "cid", "SMILES": "smiles", "InChI": "inchi", "InChI Key": "inchikey"}
 
 
-latest = partial(_pubchem.snapshot_date, _URLS["cid_smiles"])
+latest = partial(_pubchem.served_version, _URLS["cid_smiles"])
 available_versions = partial(_pubchem.available_versions, _URLS["cid_smiles"])
 
 
@@ -41,11 +41,14 @@ def source_urls(version: str) -> dict[str, str]:
 
 
 ensure_raw_files = partial(
-    _pubchem.ensure_snapshot,
+    _pubchem.ensure_raw_files,
     version_url=_URLS["cid_smiles"],
     urls=_URLS,
     md5_urls=_MD5_URLS,
     root_dir=PUBCHEM_COMPOUND_DIR,
+)
+from_local_cache = partial(
+    _pubchem.from_local_cache, urls=_URLS, root_dir=PUBCHEM_COMPOUND_DIR
 )
 
 
@@ -60,7 +63,7 @@ ensure_parquet_tables = partial(
         }
         for name, schema in _SCHEMAS.items()
     },
-    # uncompressed size as a multiple of the .gz size, snapshot 20260927:
+    # uncompressed size as a multiple of the .gz size, version 20260927:
     # 8.9 GB from 1.5 GB and 23.5 GB from 7.4 GB
     decompress_first={"cid_smiles": 6.0, "cid_inchi_key": 3.2},
 )

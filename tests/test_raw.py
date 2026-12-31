@@ -98,14 +98,14 @@ class TestEnsureParquetTables:
         }
         assert pl.read_parquet(out["one"])["a"].to_list() == [1, 2]
 
-    def test_existing_unpinned_table_is_not_rewritten(self, raw, tmp_path):
+    def test_existing_unrecorded_table_is_not_rewritten(self, raw, tmp_path):
         out = raw_mod.ensure_parquet_tables(raw)
         (tmp_path / "parquet" / "_tables.json").unlink()
         out["one"].write_bytes(b"sentinel")
         raw_mod.ensure_parquet_tables(raw)
         assert out["one"].read_bytes() == b"sentinel"
 
-    def test_overwritten_pinned_table_raises(self, raw):
+    def test_overwritten_recorded_table_raises(self, raw):
         out = raw_mod.ensure_parquet_tables(raw)
         out["one"].write_bytes(b"sentinel")
         with pytest.raises(ValueError, match="different size"):
@@ -117,7 +117,7 @@ class TestEnsureParquetTables:
         data[len(data) // 2] ^= 0xFF
         out["one"].write_bytes(bytes(data))
         assert raw_mod.read_manifest(out["one"].parent) == out  # sizes only
-        with pytest.raises(ValueError, match="differ from the release pinned"):
+        with pytest.raises(ValueError, match="differ from those listed"):
             raw_mod.read_manifest(out["one"].parent, hash_contents=True)
 
     def test_truncated_sibling_of_missing_table_raises(self, raw):
@@ -127,7 +127,7 @@ class TestEnsureParquetTables:
         with pytest.raises(ValueError, match="different size"):
             raw_mod.ensure_parquet_tables(raw)
 
-    def test_subset_call_keeps_other_tables_pinned(self, raw):
+    def test_subset_call_keeps_other_tables_recorded(self, raw):
         out = raw_mod.ensure_parquet_tables(raw)
         out["two"].unlink()
         raw_mod.ensure_parquet_tables({"two": raw["two"]})
@@ -161,7 +161,7 @@ class TestTablesManifest:
         }
         assert raw_mod.read_manifest(tmp_path) == tables
 
-    def test_directory_table_pins_each_part_file(self, tmp_path):
+    def test_directory_table_records_each_part_file(self, tmp_path):
         d = tmp_path / "dd"
         d.mkdir()
         (d / "part-0.parquet").write_bytes(b"x")
@@ -171,6 +171,28 @@ class TestTablesManifest:
         ]
         (d / "part-1.parquet").write_bytes(b"y")  # extra part => rebuild
         assert raw_mod.read_manifest(tmp_path) is None
+
+    def test_old_format_is_rewritten_with_its_recorded_hashes(self, tmp_path):
+        """Old format: no ``tables``; ``files`` keyed by table name."""
+        (tmp_path / "drug.parquet").write_bytes(b"xx")
+        entry = {"filename": "drug.parquet", "bytes": 2, "sha256": "recorded"}
+        manifest = tmp_path / "_tables.json"
+        manifest.write_text(
+            json.dumps({"written": "2026-09-17", "files": {"drug": entry}})
+        )
+        assert raw_mod.read_manifest(tmp_path) == {"drug": tmp_path / "drug.parquet"}
+        assert json.loads(manifest.read_text()) == {
+            "written": "2026-09-17",
+            "tables": {"drug": "drug.parquet"},
+            "files": {"drug.parquet": entry},
+        }
+
+    def test_old_format_still_raises_on_a_changed_file(self, tmp_path):
+        (tmp_path / "drug.parquet").write_bytes(b"changed")
+        entry = {"filename": "drug.parquet", "bytes": 2, "sha256": "recorded"}
+        (tmp_path / "_tables.json").write_text(json.dumps({"files": {"drug": entry}}))
+        with pytest.raises(ValueError, match="different size"):
+            raw_mod.read_manifest(tmp_path)
 
     def test_none_without_manifest(self, tmp_path):
         assert raw_mod.read_manifest(tmp_path) is None

@@ -133,6 +133,13 @@ class DrugbankTables:
     drug_drug: LazyFrame = table("drug_drug")
     pathway: LazyFrame = table("pathway")
 
+class GsrsTables:
+    substance: LazyFrame = table("substance")
+
+class NcitTables:
+    axiom: LazyFrame = table("axiom")
+    property: LazyFrame = table("property")
+
 class PubchemBioassayTables:
     aid_target: LazyFrame = table("aid_target")
     bioactivities: LazyFrame = table("bioactivities")

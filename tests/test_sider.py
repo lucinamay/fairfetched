@@ -1,6 +1,7 @@
 """SIDER source: offline checks on the consolidation, the joins, and the
-content-hash pin. No download."""
+committed manifest. No download."""
 
+import json
 from pathlib import Path
 
 import polars as pl
@@ -103,15 +104,14 @@ class TestViews:
         se = sider.build_views(parquet_paths)["side_effects"].collect()
         assert se["drug_name"].to_list() == ["carnitine"]
 
-        class TestPin:
-            def test_committed_manifest_covers_every_source_file(self):
-                import json
 
-                recorded = json.loads(sider._MANIFEST_PATH.read_text())["files"]
-                assert set(recorded) == set(sider._FILES)
+class TestCommittedManifest:
+    def test_covers_every_source_file(self):
+        recorded = json.loads(sider._MANIFEST_PATH.read_text())["files"]
+        assert set(recorded) == set(sider._FILES)
 
-            def test_committed_pin_flags_a_drifted_file(self, tmp_path):
-                bogus = tmp_path / "drug_names.tsv"
-                bogus.write_text("not the real drug_names file")
-                with pytest.raises(ValueError, match="differ from the release pinned"):
-                    manifest.verify({"drug_names": bogus}, sider._MANIFEST_PATH)
+    def test_flags_a_drifted_file(self, tmp_path):
+        bogus = tmp_path / "drug_names.tsv"
+        bogus.write_text("not the real drug_names file")
+        with pytest.raises(ValueError, match="differ from those listed"):
+            manifest.verify({"drug_names": bogus}, sider._MANIFEST_PATH)

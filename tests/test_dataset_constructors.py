@@ -1,9 +1,25 @@
+from datetime import date
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
+from fairfetched import get
 from fairfetched.get import dataset
 from fairfetched.utils import BASE_DIR
+
+
+@pytest.mark.parametrize("name", get.__all__)
+def test_site_license_bibtex(name):
+    cls = getattr(get, name)
+    db = cls("demo", {}, {}, Path(), cls.module)
+    assert db.site.startswith("https://")
+    assert db.license.statement_url.startswith("https://")
+    assert (db.license.url is None) == (db.license.name == "unknown")
+    assert db.license.statement
+    assert isinstance(db.license.last_checked, date)
+    assert db.bibtex.lstrip().startswith("@")
+    assert db.bibtex.count("{") == db.bibtex.count("}")
 
 
 @pytest.mark.parametrize(
@@ -14,6 +30,8 @@ from fairfetched.utils import BASE_DIR
         (dataset.AdrecsTarget, "adrecs_target", "1.0"),
         (dataset.Sider, "sider", "4.1"),
         (dataset.Toxcast, "toxcast", "4.3"),
+        (dataset.Gsrs, "gsrs", None),
+        (dataset.Ncit, "ncit", None),
         (dataset.PubchemBioassay, "pubchem_bioassay", None),
         (dataset.PubchemCompound, "pubchem_compound", None),
     ],

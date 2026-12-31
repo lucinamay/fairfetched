@@ -1,20 +1,5 @@
-"""ADReCS-Target source: drug targets (proteins, genes, genetic variations)
-implicated in adverse drug reactions.
-
-One undated release; the files are ``.xlsx`` plus one ``#``-separated
-``threeLever.txt`` with no header. Header folding and null-token handling are
-shared with :mod:`fairfetched.get.adrecs` via :func:`~fairfetched.get.adrecs._clean`.
-
-Homepage: https://www.bio-add.org/ADReCS-Target/ .
-
-Prefer the ``dataset.AdrecsTarget`` wrapper; standalone use::
-
-    raw = ensure_raw_files("1.0")
-    tables = ensure_parquet_tables(raw)
-    build_views(tables)["drug_adr_protein"].sink_parquet("out.parquet")
-
-``pl.read_excel`` needs an Excel engine (``fastexcel``); add it to the project
-dependencies before running.
+"""ADReCS-Target: drug targets implicated in adverse drug reactions.
+Needs ``fairfetched[adrecs]`` to read ``.xlsx``.
 """
 
 import logging as lg

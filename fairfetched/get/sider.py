@@ -1,18 +1,6 @@
-"""SIDER (Side Effect Resource) source: drug -> adverse-reaction pairs, with
-label-extracted frequencies.
-
-SIDER's download URLs carry no version and always serve whatever is
-current, so there is nothing in the URL to pin a release. ``manifests/sider.json``
-is the pin instead (via :mod:`fairfetched.utils.manifest`): download raises if a
-file's sha256 no longer matches, which means upstream moved and every count
-derived from SIDER has to be rechecked. Regenerate it with
-``python -m fairfetched.get.sider`` and commit the result.
-
-Prefer the ``dataset.Sider`` wrapper; standalone use::
-
-    raw = ensure_raw_files("4.1")
-    tables = ensure_parquet_tables(raw)
-    build_views(tables)["side_effects"].sink_parquet("sider_side_effects.parquet")
+"""SIDER (Side Effect Resource). Its URLs carry no version, so a download raises if its
+files differ from ``manifests/sider.json``. If SIDER changed them, recheck every count
+derived from them, run ``python -m fairfetched.get.sider`` and commit the result.
 """
 
 import logging as lg
@@ -84,8 +72,7 @@ def source_urls(version: str) -> dict[str, str]:
 
 
 def write_manifest(version: str = "4.1") -> dict:
-    """Pin whatever SIDER currently serves (:mod:`fairfetched.utils.manifest`);
-    SIDER's URLs carry no version. Run by hand, then commit ``manifests/sider.json``."""
+    """Make SIDER's current files the expected ones. Run by hand, then commit."""
     raw_paths = ensure_raw_files(version, force=True, verify=False)
     return manifest.write(raw_paths, _MANIFEST_PATH, sider_version=version)
 

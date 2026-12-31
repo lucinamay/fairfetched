@@ -1,29 +1,6 @@
-"""DrugBank source: the full-database XML as four nested Parquet tables.
-
-``drug`` is the hub -- one row per drug, every block that hangs off exactly one
-drug kept as a ``List(Struct)`` column, plus a foreign key to each other table.
-``biomolecule`` and ``pathway`` hold the two blocks measured to repeat verbatim
-across drugs; ``drug_drug`` holds the 2,855,848 interactions. Nothing in the XML
-is dropped but the two paths that are empty on every drug (``ahfs-codes``,
-``products/ndc-id``). ``view`` flattens this back to the columns consumers use.
-
-DrugBank is licensed. fairfetched ships no data and cannot download it. Register
-your own licensed copy once -- the release ``.zip`` or an extracted
-``full database.xml``::
-
-    from fairfetched.get import Drugbank
-    db = Drugbank.from_xml("~/Downloads/drugbank_all_full_database.xml.zip", version="5.1.13")
-    db.view.targets.sink_parquet("drugbank_targets.parquet")
-    db.tables["drug"].collect_schema()
-
-``from_xml`` streams the file into
-``$FAIRFETCHED_HOME/drugbank/<version>/raw/full_database.xml.gz`` (~10x smaller
-than the raw XML; the parser reads it straight through ``gzip``) and writes a
-local ``_manifest.json``with gzip's sha256 (:mod:`fairfetched.utils.manifest`, as SIDER uses).
-Later checks hash and raises if the cache changed on disk. The manifest is not committed.
-
-Once the Parquet tables exist the raw XML is never read again; re-parse by
-deleting ``$FAIRFETCHED_HOME/drugbank/<version>/parquet``.
+"""DrugBank, from your own licensed XML: four nested tables holding everything but
+``ahfs-codes`` and ``products/ndc-id``, which are empty on every drug. To parse the XML
+again, delete the version's ``parquet`` folder.
 """
 
 import gzip
@@ -109,9 +86,8 @@ def register(
     raw_dir: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Path]:
-    """Gzip the licensed XML into the data dir and pin it with a local manifest.
-    Returns ``{"full_database": <gz path>}``. Idempotent: an existing cache is
-    verified and returned unless ``force``."""
+    """Gzip the licensed XML into the data dir and write its manifest. An existing
+    copy is verified and returned unless ``force``."""
     xml_path = Path(xml_path).expanduser()
     version = str(version) if version else version_of(xml_path)
     raw_dir = Path(raw_dir or DRUGBANK_DIR / version / "raw")
@@ -125,7 +101,9 @@ def register(
     with _uncompressed_stream(xml_path) as src, gzip.open(gz, "wb") as out:
         shutil.copyfileobj(src, out, 1 << 20)
 
-    manifest.write(paths, raw_dir / _MANIFEST_NAME, version=version)
+    manifest.write(
+        paths, raw_dir / _MANIFEST_NAME, version=version, upstream_verified=False
+    )
     _lg.info(
         f"registered DrugBank {version}: {xml_path} -> {gz} ({gz.stat().st_size} B gz)"
     )
@@ -450,7 +428,7 @@ def ensure_parquet_tables(
         raise ValueError(
             f"no <drug> elements in {gz}; not a DrugBank full-database XML"
         )
-    flush()  # the tail, and the empty part-file that pins an empty table's schema
+    flush()  # the tail, and the empty part-file that keeps an empty table's schema
     _lg.info(
         f"parsed {i} drugs, {len(biomolecules)} bio-entities, {len(pathways)} pathways"
     )

@@ -13,8 +13,42 @@ from fairfetched.utils._track import track
 
 _lg = logging.getLogger(__name__)
 
+
 def lowercase_columns(df: pl.LazyFrame) -> pl.LazyFrame:
     return df.select(pl.all().name.to_lowercase())
+
+
+def collapse_names(lf: pl.LazyFrame, key: str) -> pl.LazyFrame:
+    """row: one ``name_lower`` of one substance (``key``); name, name_type, is_preferred
+
+    ``name_lower`` is lower-cased with whitespace collapsed, for exact lookup. Of the
+    spellings and name types that share it, the first type listed here is kept."""
+    name_types = [
+        "INN",
+        "USAN",
+        "research_code",
+        "brand",
+        "preferred",
+        "synonym",
+        "systematic",
+    ]
+    return (
+        lf.with_columns(
+            pl.col("name_lower")
+            .str.to_lowercase()
+            .str.replace_all(r"\s+", " ")
+            .str.strip_chars(),
+            pl.col("name_type").cast(pl.Enum(name_types)),
+        )
+        .filter(pl.col("name_lower") != "")
+        .sort("name_type", "name")
+        .group_by(key, "name_lower")
+        .agg(
+            pl.col("name").first(),
+            pl.col("name_type").first().cast(pl.String),
+            pl.col("is_preferred").any(),
+        )
+    )
 
 
 def _sqlite_tables(db_path: str | Path) -> list[str]:

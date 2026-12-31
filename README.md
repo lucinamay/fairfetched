@@ -27,6 +27,61 @@ db = Chembl.from_latest()
 # Raw download paths: db.raw_paths
 ```
 
+### licensed and dated-version sources
+
+`DrugBank` is licence-gated, so there is no download: register your own licensed XML once, then open it.
+PubChem serves only its current build, so `PubchemCompound` and `PubchemBioassay` versions are dates. Open a
+version that PubChem no longer serves, but whose raw files are still on disk, with `from_local_cache`.
+
+```python
+from fairfetched.get import Drugbank, PubchemBioassay
+
+db = Drugbank.from_xml("drugbank_all_full_database.xml.zip")   # register once, then Drugbank.from_version(...)
+db = PubchemBioassay.from_local_cache("20260929")              # on disk, no longer served by PubChem
+```
+
+### drug names
+
+`Gsrs` (FDA/NCATS substance register) and `Ncit` (NCI Thesaurus) keep every field of the source in `db.tables`.
+`db.view.names` has one row per substance and lower-cased name, with a `name_type` (`INN`, `USAN`, `research_code`,
+`brand`, `preferred`, `synonym`, `systematic`). `Gsrs` adds lists of ChEMBL, DrugBank and NCIt ids; `Ncit` has the UNII.
+
+```python
+from fairfetched.get import Gsrs, Ncit
+
+names = Gsrs.from_latest().view.names.collect()   # collect once, then join your own names on name_lower
+names.filter(name_lower="mk-3475")
+Gsrs.from_latest().view.relationships             # SALT/SOLVATE->PARENT, ACTIVE MOIETY, METABOLITE->PARENT, ...
+```
+
+### licence and citation
+
+```python
+from fairfetched.get import Chembl
+
+db = Chembl.demo()
+db.license.name          # 'CC-BY-SA-3.0' (SPDX id)
+db.license.last_checked  # datetime.date(2026, 12, 31)
+db.license.url           # 'https://spdx.org/licenses/CC-BY-SA-3.0', for FAIR metadata
+db.license.statement     # what the source says, read at db.license.statement_url
+db.site                  # 'https://www.ebi.ac.uk/chembl/'
+print(db.bibtex)         # copy, then Zotero: File > Import from Clipboard
+```
+
+`license` records what the source said on `last_checked`; terms can change, so check `statement_url` before you
+reuse or redistribute data. If no standard licence was found, `name` is `"unknown"` and `url` is `None`.
+
+### provenance
+
+`db.upstream_verified` (read-only) says whether the raw files matched the checksums their publisher provides:
+
+- `True`  — they matched (PubChem downloads).
+- `False` — there was nothing to compare with: `Drugbank.from_xml`, PubChem `from_local_cache`, `Gsrs` and `Ncit`.
+- `None`  — not recorded: all other sources, or files cached before fairfetched kept track of this.
+
+For `True` and `False`, `raw/_manifest.json` lists the SHA256 of each file, and opening the dataset raises if a file has
+changed since.
+
 ### examples of how to use the LazyFrames:
 
 #### checking columns and datatypes:

@@ -1,11 +1,11 @@
 [project]
 name = "fairfetched"
-version = "0.1.0a20261019"
+version = "0.1.0a20261231"
 description = "data APIs for reproducible data fetching in cheminformatics"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "duckdb>=1.5.5",
+    "duckdb>=2.0.1", # older wheels bundle Brotli with CVE-2026-111497
     "polars>=1.35.2",
 ]
 
@@ -25,7 +25,7 @@ split = [
     "nanoom[chem]>=0.1.0a20260815", # fold assignment in prep.split_expr
     "chemsplit>=0.1.2",
     "pulp<4", # nanoom 0.1.0a20260815 calls LpVariable(lowBound=...), removed in pulp 4
-    "pyarrow>=25.0.1", # pl.from_pandas of chemsplit's registry in split_expr.splitters
+    "pyarrow>=26.0.1", # pl.from_pandas of chemsplit's registry in split_expr.splitters; older wheels bundle Brotli with CVE-2026-111497
 ]
 rough = ["scipy>=1.6"] # distances + clustering in prep.rough_expr; 1.6 adds integrate.trapezoid
 dev = [
@@ -53,7 +53,7 @@ pythonVersion = "3.11"
 
 [tool.setuptools]
 package-dir = {"" = "."}
-package-data = {"fairfetched.get" = ["manifests/*.json", "_demo/*/*.parquet"]}
+package-data = {"fairfetched.get" = ["manifests/*.json", "citations/*.bib", "_demo/*/*.parquet"]}
 
 [tool.setuptools.packages.find]
 where = ["."]

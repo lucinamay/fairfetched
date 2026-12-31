@@ -1,4 +1,4 @@
-"""Shared manifest verification for committed and in-memory pins."""
+"""Shared verification for committed and in-memory manifests."""
 
 import json
 
@@ -22,11 +22,11 @@ def raw_paths(tmp_path):
     ],
 )
 def test_in_memory_hash_and_drift(raw_paths, algorithm, checksum):
-    pin = {"files": {"a": {algorithm: checksum}}, "version": "1"}
-    manifest.verify(raw_paths, pin, strict=True, algorithm=algorithm, version="1")
+    recorded = {"files": {"a": {algorithm: checksum}}, "version": "1"}
+    manifest.verify(raw_paths, recorded, strict=True, algorithm=algorithm, version="1")
     raw_paths["a"].write_text("changed")
     with pytest.raises(ValueError, match="1 file"):
-        manifest.verify(raw_paths, pin, strict=True, algorithm=algorithm)
+        manifest.verify(raw_paths, recorded, strict=True, algorithm=algorithm)
 
 
 def test_write_records_literal_sha256_and_metadata(tmp_path, raw_paths):
@@ -42,12 +42,12 @@ def test_write_records_literal_sha256_and_metadata(tmp_path, raw_paths):
 
 def test_permissive_vs_strict(tmp_path, raw_paths, caplog):
     manifest.verify(raw_paths, tmp_path / "absent.json")
-    assert "unpinned" in caplog.text
+    assert "not checked" in caplog.text
     with pytest.raises(ValueError, match="absent"):
         manifest.verify(raw_paths, tmp_path / "absent.json", strict=True)
-    pin = {"files": {}, "version": "1"}
-    manifest.verify(raw_paths, pin)
+    recorded = {"files": {}, "version": "1"}
+    manifest.verify(raw_paths, recorded)
     with pytest.raises(ValueError, match="1 file"):
-        manifest.verify(raw_paths, pin, strict=True)
+        manifest.verify(raw_paths, recorded, strict=True)
     with pytest.raises(ValueError, match="version"):
-        manifest.verify(raw_paths, pin, version="2")
+        manifest.verify(raw_paths, recorded, version="2")

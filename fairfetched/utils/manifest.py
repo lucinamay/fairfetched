@@ -1,9 +1,6 @@
-"""Content-hash verification for committed, local, or in-memory manifests.
-
-Committed manifests pin versionless sources; local manifests pin registered
-snapshots. In-memory manifests can verify upstream checksums before writing.
-
-Source modules verify downloads and publish pins with::
+"""Detect changed files. A manifest lists the size and SHA256 of each file of a version.
+It is committed (``get/manifests/``) if the source's URLs carry no version, else local
+(``raw/_manifest.json``)::
 
     manifest.verify(raw_paths, manifest_path)
     manifest.write(raw_paths, manifest_path, version=version)
@@ -18,7 +15,8 @@ from pathlib import Path
 _lg = lg.getLogger(__name__)
 
 _DRIFT_MSG = (
-    "upstream moved. Recheck every count derived from this source, then re-pin."
+    "the source now serves other files. Recheck every count derived from it, then "
+    "regenerate the manifest."
 )
 
 
@@ -52,8 +50,8 @@ def verify(
             if strict:
                 raise ValueError(f"Manifest {label} is absent")
             _lg.warning(
-                "%s absent; this source is unpinned. Regenerate it with the "
-                "module's manifest writer.",
+                "%s is absent, so the files were not checked for changes. Regenerate "
+                "it with the module's manifest writer.",
                 label,
             )
             return
@@ -72,15 +70,27 @@ def verify(
     )
     if drifted:
         raise ValueError(
-            f"{len(drifted)} file(s) differ from the release pinned in "
+            f"{len(drifted)} file(s) differ from those listed in "
             f"{label} ({drifted}); {drift_hint}"
         )
+
+
+def write_or_verify(
+    raw_paths: dict[str, Path], manifest_path: Path | str, version: str
+) -> None:
+    """For sources without published checksums: the first call writes the manifest,
+    later calls raise if a file has changed."""
+    if Path(manifest_path).exists():
+        hint = "restore the original files, or delete the manifest to accept these."
+        verify(raw_paths, manifest_path, hint, strict=True, version=version)
+    else:
+        write(raw_paths, manifest_path, version=version, upstream_verified=False)
 
 
 def write(
     raw_paths: dict[str, Path], manifest_path: Path | str, **meta: object
 ) -> dict:
-    """Record sizes and SHA256s; commit the pin or store it with a snapshot."""
+    """Write the size and SHA256 of each file to ``manifest_path``, with ``meta``."""
     manifest = {
         "written": date.today().isoformat(),  # noqa: DTZ011
         **meta,
