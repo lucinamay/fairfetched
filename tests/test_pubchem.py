@@ -1,8 +1,9 @@
-"""PubChem sources: offline checks on snapshot handling, consolidation, cleaning
+"""PubChem sources: offline checks on versions, consolidation, cleaning
 and the views. No download."""
 
 import errno
 import gzip
+import json
 from datetime import date
 from functools import partial
 from io import BytesIO
@@ -14,7 +15,7 @@ import pytest
 
 from fairfetched.get import _pubchem, pubchem_bioassay, pubchem_compound
 
-# RFC 1321 test vectors and a two-file PubChem mini-snapshot.
+# RFC 1321 test vectors, as the md5s of a two-file PubChem version.
 _MD5_ABC = "900150983cd24fb0d6963f7d28e17f72"
 _MD5_EMPTY = "d41d8cd98f00b204e9800998ecf8427e"
 
@@ -30,7 +31,7 @@ def _write_gz(path: Path, text: str) -> Path:
 
 
 @pytest.fixture
-def snapshot(tmp_path, monkeypatch):
+def pubchem_files(tmp_path, monkeypatch):
     raw = tmp_path / "raw"
     served = MagicMock(return_value="20260929")
     checksums = MagicMock(return_value=_MD5S)
@@ -39,11 +40,11 @@ def snapshot(tmp_path, monkeypatch):
     def download(url, path, force=False):
         path.write_bytes(content[url])
 
-    monkeypatch.setattr(_pubchem, "snapshot_date", served)
-    monkeypatch.setattr(_pubchem, "upstream_md5s", checksums)
+    monkeypatch.setattr(_pubchem, "served_version", served)
+    monkeypatch.setattr(_pubchem, "published_md5s", checksums)
     monkeypatch.setattr(_pubchem, "ensure_url", download)
     ensure = partial(
-        _pubchem.ensure_snapshot,
+        _pubchem.ensure_raw_files,
         "20260929",
         raw_dir=raw,
         version_url=_URLS["a"],
@@ -54,13 +55,15 @@ def snapshot(tmp_path, monkeypatch):
     return raw, ensure, content, served, checksums
 
 
-class TestSnapshot:
+class TestRawFiles:
     @pytest.mark.parametrize("state", ["new", "legacy", "repair", "force"])
-    def test_verified_lifecycle(self, snapshot, state):
-        raw, ensure, _, served, checksums = snapshot
+    def test_verified_lifecycle(self, pubchem_files, state):
+        raw, ensure, _, served, checksums = pubchem_files
         ensure()
+        written = json.loads((raw / "_checksums.json").read_text())
+        assert written["checksum_source"] == "publisher"
         if state == "legacy":
-            (raw / "_manifest.json").unlink()
+            (raw / "_checksums.json").unlink()
         elif state == "repair":
             (raw / "b.tsv.gz").unlink()
         elif state == "force":
@@ -78,7 +81,7 @@ class TestSnapshot:
             ensure()
 
     @pytest.mark.parametrize(
-        "pinned,body,dates,md5s",
+        "has_checksums,body,dates,md5s",
         [
             (False, b"bad", ["20260929"], [_MD5S]),
             (False, b"abc", ["20261013"], []),
@@ -88,9 +91,9 @@ class TestSnapshot:
             (True, b"new", ["20260929"], []),
         ],
     )
-    def test_failed_acquisition(self, snapshot, pinned, body, dates, md5s):
-        raw, ensure, content, served, checksums = snapshot
-        if pinned:
+    def test_failed_acquisition(self, pubchem_files, has_checksums, body, dates, md5s):
+        raw, ensure, content, served, checksums = pubchem_files
+        if has_checksums:
             ensure()
         before = {path.name: path.read_bytes() for path in raw.glob("*")}
         content[_URLS["a"]] = body
@@ -99,6 +102,28 @@ class TestSnapshot:
         with pytest.raises((ValueError, OSError)):
             ensure(force=True)
         assert {path.name: path.read_bytes() for path in raw.glob("*")} == before
+
+    def test_from_local_cache(self, pubchem_files):
+        raw, ensure, _, served, checksums = pubchem_files
+        ensure()
+        (raw / "_checksums.json").unlink()  # a cache older than the checksums
+        served.return_value = "20261013"  # that PubChem no longer serves
+        with pytest.raises(ValueError, match="from_local_cache"):
+            ensure()
+        from_local_cache = partial(_pubchem.from_local_cache, "20260929", raw, _URLS)
+        from_local_cache()
+        written = json.loads((raw / "_checksums.json").read_text())
+        assert written["checksum_source"] == "local"
+        assert written["version"] == "20260929"
+        served.side_effect = AssertionError("network")
+        checksums.side_effect = AssertionError("network")
+        assert ensure()["a"].read_bytes() == b"abc"  # reopens offline
+        assert from_local_cache() == {n: raw / f"{n}.tsv.gz" for n in _URLS}
+        assert json.loads((raw / "_checksums.json").read_text()) == written  # untouched
+        (raw / "_checksums.json").unlink()
+        (raw / "b.tsv.gz").unlink()
+        with pytest.raises(ValueError, match="lacks"):
+            from_local_cache()
 
 
 class TestVersions:
@@ -120,7 +145,7 @@ class TestVersions:
                 BytesIO(f"{_MD5_EMPTY}  C.gz\n".encode()),
             ],
         ):
-            assert _pubchem.upstream_md5s(("one", "two")) == {
+            assert _pubchem.published_md5s(("one", "two")) == {
                 "A.gz": _MD5_ABC,
                 "B.gz": _MD5_EMPTY,
                 "C.gz": _MD5_EMPTY,

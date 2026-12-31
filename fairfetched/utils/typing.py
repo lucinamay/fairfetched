@@ -1,20 +1,17 @@
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from polars import LazyFrame
 
 
 class DatasetGetModule(Protocol):
-    """Protocol for the logic required in the get.papyrus, get.chembl files
-
-    For referencing use in the general _Base API of get.dataset.
-    """
+    """What ``get.dataset._Base`` needs of each source module in ``fairfetched.get``."""
 
     __name__: str
     __file__: str
 
     def available_versions(self) -> tuple[str, ...]:
-        """returns available versions of database"""
+        """returns available versions of database, oldest first"""
         ...
 
     def latest(self) -> str:
@@ -26,17 +23,20 @@ class DatasetGetModule(Protocol):
         ...
 
     def ensure_raw_files(
-        self, version: str, raw_dir: Path | str | Any | None = None
+        self, version: str, raw_dir: Path | str | None = None, force: bool = False
     ) -> dict[str, Path]:
-        """Download raw files for a version and return their paths."""
+        """Download raw files for a version and return their paths; ``force``
+        downloads them again."""
         ...
 
     def ensure_parquet_tables(
         self,
         raw_paths: dict[str, Path],
         table_dir: Path | str | None = None,
+        force: bool = False,
     ) -> dict[str, Path]:
-        """Convert raw files to Parquet table files and return their paths."""
+        """Convert raw files to Parquet table files and return their paths; ``force``
+        converts them again."""
         ...
 
     def cleanly_scan_parquet_tables(

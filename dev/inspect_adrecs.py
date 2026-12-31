@@ -31,10 +31,16 @@ def _frames(path: Path) -> dict[str, pl.DataFrame]:
     name = path.name.lower()
     if name.endswith(".xlsx"):
         return pl.read_excel(path, sheet_id=0, has_header=False)
-    raw = gzip.decompress(path.read_bytes()) if name.endswith(".gz") else path.read_bytes()
+    raw = (
+        gzip.decompress(path.read_bytes())
+        if name.endswith(".gz")
+        else path.read_bytes()
+    )
     text = raw.decode("utf-8", "replace")
     sep = "#" if "#" in text.splitlines()[0] else "\t"
-    df = pl.read_csv(io.StringIO(text), separator=sep, has_header=False, infer_schema_length=0)
+    df = pl.read_csv(
+        io.StringIO(text), separator=sep, has_header=False, infer_schema_length=0
+    )
     return {f"(sep={sep!r})": df}
 
 
@@ -57,17 +63,27 @@ def _dump(source: str, raw_paths: dict[str, Path]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--raw-dir", type=Path, help="reuse existing raw files instead of downloading")
+    ap.add_argument(
+        "--raw-dir", type=Path, help="reuse existing raw files instead of downloading"
+    )
     ap.add_argument("--adrecs-version", default=adrecs.latest())
     args = ap.parse_args()
 
     if args.raw_dir:
         by_name = {p.name: p for p in args.raw_dir.iterdir() if p.is_file()}
-        a_raw = {k: by_name[Path(u).name] for k, u in adrecs.source_urls(args.adrecs_version).items() if Path(u).name in by_name}
-        t_raw = {k: by_name[Path(u).name] for k, u in adrecs_target.source_urls("1.0").items() if Path(u).name in by_name}
+        a_raw = {
+            k: by_name[Path(u).name]
+            for k, u in adrecs.source_urls(args.adrecs_version).items()
+            if Path(u).name in by_name
+        }
+        t_raw = {
+            k: by_name[Path(u).name]
+            for k, u in adrecs_target.source_urls("1.0").items()
+            if Path(u).name in by_name
+        }
     else:
         a_raw = adrecs.ensure_raw_files(args.adrecs_version)
-        t_raw = adrecs_target.ensure_raw_files()
+        t_raw = adrecs_target.ensure_raw_files(adrecs_target.latest())
 
     _dump("ADReCS", a_raw)
     _dump("ADReCS-Target", t_raw)

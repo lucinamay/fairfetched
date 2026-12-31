@@ -1,4 +1,4 @@
-from collections.abc import Callable
+import json
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -8,21 +8,27 @@ from polars import LazyFrame, scan_parquet
 
 from fairfetched.get import (
     _demo,
+    _pubchem,
     adrecs,
     adrecs_target,
     chembl,
     drugbank,
+    gsrs,
+    ncit,
     papyrus,
     pubchem_bioassay,
     pubchem_compound,
     sider,
     toxcast,
 )
+from fairfetched.get._licenses import LICENSES, SITES, License
 from fairfetched.get._table_autocomplete import (
     AdrecsTables,
     AdrecsTargetTables,
     ChemblTables,
     DrugbankTables,
+    GsrsTables,
+    NcitTables,
     PapyrusTables,
     PubchemBioassayTables,
     PubchemCompoundTables,
@@ -30,7 +36,7 @@ from fairfetched.get._table_autocomplete import (
     ToxcastTables,
 )
 from fairfetched.prep import capricho
-from fairfetched.utils import BASE_DIR
+from fairfetched.utils import BASE_DIR, checksums
 from fairfetched.utils.typing import DatasetGetModule
 
 
@@ -76,10 +82,8 @@ class _ChemblView(_View):
 
 
 class _PapyrusView(_View):
-    """``proteins`` and ``full`` mirror the raw Papyrus tables: Papyrus already
-    ships a near-flat schema, so these joins are close to passthrough. Use the
-    raw-table attributes (``Papyrus.tables.protein``, ``Papyrus.tables.bioactivity``) when you
-    want the source columns without the view's renames."""
+    """``bioactivity`` and ``proteins`` are the source tables themselves, since Papyrus
+    is already nearly flat; ``full`` joins the two."""
 
     @property
     def proteins(self) -> LazyFrame:
@@ -135,6 +139,11 @@ class _SiderView(_View):
 
 class _ToxcastView(_View):
     @property
+    def full(self) -> LazyFrame:
+        """bioactivity + cytotoxicity burst columns as one flat LazyFrame."""
+        return self._views["full"]
+
+    @property
     def targets(self) -> LazyFrame:
         return self._views["targets"]
 
@@ -159,6 +168,34 @@ class _DrugbankView(_View):
     @property
     def interactions(self) -> LazyFrame:
         return self._views["interactions"]
+
+
+class _GsrsView(_View):
+    @property
+    def substances(self) -> LazyFrame:
+        return self._views["substances"]
+
+    @property
+    def names(self) -> LazyFrame:
+        return self._views["names"]
+
+    @property
+    def relationships(self) -> LazyFrame:
+        return self._views["relationships"]
+
+
+class _NcitView(_View):
+    @property
+    def concepts(self) -> LazyFrame:
+        return self._views["concepts"]
+
+    @property
+    def names(self) -> LazyFrame:
+        return self._views["names"]
+
+    @property
+    def relationships(self) -> LazyFrame:
+        return self._views["relationships"]
 
 
 class _PubchemBioassayView(_View):
@@ -230,6 +267,14 @@ class _DrugbankSourceTables(_SourceTables, DrugbankTables):
     pass
 
 
+class _GsrsSourceTables(_SourceTables, GsrsTables):
+    pass
+
+
+class _NcitSourceTables(_SourceTables, NcitTables):
+    pass
+
+
 class _PubchemBioassaySourceTables(_SourceTables, PubchemBioassayTables):
     pass
 
@@ -265,10 +310,41 @@ class _Base:
 
     @cached_property
     def sources(self) -> dict[str, str]:
-        """Download URLs; empty for offline demos (``version == "demo"``)."""
+        """Download URLs (DrugBank: the page to download it from yourself); empty for
+        offline demos (``version == "demo"``)."""
         if self.version == "demo":
             return {}
         return self.module.source_urls(self.version)
+
+    @property
+    def site(self) -> str:
+        """The source's homepage."""
+        return SITES[self.name]
+
+    @property
+    def license(self) -> License:
+        """The source's licence and when it was last checked; may have changed since."""
+        return LICENSES[self.name]
+
+    @property
+    def bibtex(self) -> str:
+        """The paper(s) or dataset to cite, for Zotero's "Import from Clipboard"."""
+        path = Path(__file__).parent / "citations" / f"{self.name}.bib"
+        return path.read_text(encoding="utf-8")
+
+    @property
+    def checksum_source(self) -> str | None:
+        """Who made the checksums the raw files are checked with: ``"publisher"``,
+        ``"fairfetched"`` (shipped with it), ``"local"`` (made on this computer, so they
+        only show later changes), or ``None`` if there are none."""
+        if self.version == "demo":
+            return None
+        if (Path(__file__).parent / "checksums" / f"{self.name}.json").exists():
+            return "fairfetched"
+        path = checksums.local_path(self.dir / "raw")
+        if not path.exists():
+            return None
+        return json.loads(path.read_text()).get("checksum_source", "local")
 
     @cached_property
     def lfs(self) -> dict[str, LazyFrame]:
@@ -280,24 +356,34 @@ class _Base:
 
     @classmethod
     def available_versions(cls) -> tuple[str, ...]:
-        """Versions the source can provide."""
+        """Versions of the source, oldest first."""
         return cls.module.available_versions()
 
     @classmethod
-    def _from_download_version(
+    def local_versions(cls, root_dir: Path | str | None = None) -> tuple[str, ...]:
+        """Versions with Parquet tables under ``root_dir`` (default
+        ``BASE_DIR/<dataset>``)."""
+        root = cls._root(root_dir)
+        return tuple(sorted({p.parts[-3] for p in root.glob("*/parquet/*.parquet")}))
+
+    @classmethod
+    def from_version(
         cls,
-        version: str,
-        root_dir: Path | str,
-        force: bool,
-        ensure_raw_files: Callable[[str, Path, bool], dict[str, Path]],
+        version: str | float,
+        root_dir: Path | str | None = None,
+        force: bool = False,
     ) -> Self:
-        dir = Path(root_dir) / str(version)
-        raw_paths = ensure_raw_files(str(version), dir / "raw", force)
+        """Open ``version`` from ``root_dir`` (default ``BASE_DIR/<dataset>``), after
+        downloading it if it is not there. ``force`` downloads the raw files and makes
+        the Parquet tables again."""
+        version = cls._canonical_version(version)
+        dir = cls._root(root_dir) / version
+        raw_paths = cls.module.ensure_raw_files(version, dir / "raw", force)
         parquet_paths = cls.module.ensure_parquet_tables(
-            raw_paths, table_dir=dir / "parquet"
+            raw_paths, dir / "parquet", force
         )
         return cls(
-            version=str(version),
+            version=version,
             raw_paths=raw_paths,
             parquet_paths=parquet_paths,
             dir=dir,
@@ -305,11 +391,30 @@ class _Base:
         )
 
     @classmethod
-    def local_versions(cls, root_dir: Path | str | None = None) -> tuple[str, ...]:
-        """Versions with Parquet tables under ``root_dir`` (default
-        ``BASE_DIR/<dataset>``)."""
-        root = Path(root_dir or BASE_DIR / cls.module.__name__.split(".")[-1])
-        return tuple(sorted({p.parts[-3] for p in root.glob("*/parquet/*.parquet")}))
+    def from_latest(
+        cls, root_dir: Path | str | None = None, force: bool = False
+    ) -> Self:
+        """:meth:`from_version` for the latest version of the source."""
+        return cls.from_version(cls.module.latest(), root_dir, force)
+
+    @classmethod
+    def demo(cls) -> Self:
+        """Tiny offline sample with the same API; see :mod:`fairfetched.get._demo`."""
+        dataset = cls.module.__name__.split(".")[-1]
+        return cls(
+            version="demo",
+            raw_paths={},
+            parquet_paths=_demo.parquets(dataset),
+            dir=_demo.DEMO_DIR / dataset,
+            module=cls.module,
+        )
+
+    # a source whose version names have several spellings overrides this
+    _canonical_version = staticmethod(str)
+
+    @classmethod
+    def _root(cls, root_dir: Path | str | None) -> Path:
+        return Path(root_dir or BASE_DIR / cls.module.__name__.split(".")[-1])
 
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
@@ -357,10 +462,7 @@ class Chembl(_Base):
     """
 
     module: DatasetGetModule = chembl
-
-    @staticmethod
-    def get_available_versions():
-        return chembl.available_versions()
+    _canonical_version = staticmethod(chembl.canonical_version)
 
     @cached_property
     def view(self) -> _ChemblView:
@@ -370,40 +472,9 @@ class Chembl(_Base):
     def tables(self) -> _ChemblSourceTables:
         return _ChemblSourceTables(self)
 
-    @classmethod
-    def demo(cls) -> "Chembl":
-        """Tiny offline slice of ChEMBL 37 (5 molecules, 10 activities). See fairfetched.get._demo."""
-        return cls(
-            version="demo",
-            raw_paths={},
-            parquet_paths=_demo.parquets("chembl"),
-            dir=_demo.DEMO_DIR / "chembl",
-            module=cls.module,
-        )
-
     @cached_property
     def raw_sql_db_path(self) -> Path:
         return self.raw_paths["sql_db"]
-
-    @classmethod
-    def from_version(
-        cls,
-        version: str | int | float,  # ruff: ignore[PYI041]
-        root_dir: Path | str = f"{BASE_DIR}/chembl",
-        force: bool = False,
-    ) -> "Chembl":
-        """Downloads Chembl for version if not yet present in the given cache directory"""
-        return cls._from_download_version(
-            chembl._format_version(version), root_dir, force, chembl.ensure_raw_files
-        )
-
-    @classmethod
-    def from_latest(
-        cls,
-        root_dir: Path | str = f"{BASE_DIR}/chembl",
-        force: bool = False,
-    ) -> "Chembl":
-        return cls.from_version(version=chembl.latest(), root_dir=root_dir, force=force)
 
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
@@ -427,10 +498,7 @@ class Papyrus(_Base):
     """
 
     module: DatasetGetModule = papyrus
-
-    @staticmethod
-    def get_available_versions():
-        return papyrus.available_versions()
+    _canonical_version = staticmethod(papyrus.canonical_version)
 
     @cached_property
     def view(self) -> _PapyrusView:
@@ -439,47 +507,6 @@ class Papyrus(_Base):
     @cached_property
     def tables(self) -> _PapyrusSourceTables:
         return _PapyrusSourceTables(self)
-
-    @classmethod
-    def demo(cls) -> "Papyrus":
-        """Tiny offline slice of Papyrus 2024.09.2 (10 activities, 2 proteins). See fairfetched.get._demo."""
-        return cls(
-            version="demo",
-            raw_paths={},
-            parquet_paths=_demo.parquets("papyrus"),
-            dir=_demo.DEMO_DIR / "papyrus",
-            module=cls.module,
-        )
-
-    @classmethod
-    def from_version(
-        cls,
-        version: str,
-        root_dir: Path | str = f"{BASE_DIR}/papyrus",
-    ) -> "Papyrus":
-        """Downloads Papyrus for version if not yet present in the given cache directory"""
-        version = papyrus.canonical_version(version)
-        dir = Path(root_dir) / version
-        raw_paths: dict[str, Path] = papyrus.ensure_raw_files(
-            version, raw_dir=dir / "raw"
-        )
-        parquet_paths: dict[str, Path] = papyrus.ensure_parquet_tables(
-            raw_paths, table_dir=dir / "parquet"
-        )
-        return Papyrus(
-            version=version,
-            raw_paths=raw_paths,
-            parquet_paths=parquet_paths,
-            dir=dir,
-            module=cls.module,
-        )
-
-    @classmethod
-    def from_latest(
-        cls,
-        root_dir: Path | str = f"{BASE_DIR}/papyrus",
-    ) -> "Papyrus":
-        return cls.from_version(version=papyrus.latest(), root_dir=root_dir)
 
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
@@ -496,10 +523,6 @@ class Adrecs(_Base):
 
     module: DatasetGetModule = adrecs
 
-    @staticmethod
-    def get_available_versions():
-        return adrecs.available_versions()
-
     @cached_property
     def view(self) -> _AdrecsView:
         return _AdrecsView(self)
@@ -507,23 +530,6 @@ class Adrecs(_Base):
     @cached_property
     def tables(self) -> _AdrecsSourceTables:
         return _AdrecsSourceTables(self)
-
-    @classmethod
-    def from_version(
-        cls,
-        version: str,
-        root_dir: Path | str = f"{BASE_DIR}/adrecs",
-        force: bool = False,
-    ) -> "Adrecs":
-        return cls._from_download_version(
-            version, root_dir, force, adrecs.ensure_raw_files
-        )
-
-    @classmethod
-    def from_latest(
-        cls, root_dir: Path | str = f"{BASE_DIR}/adrecs", force: bool = False
-    ) -> "Adrecs":
-        return cls.from_version(adrecs.latest(), root_dir=root_dir, force=force)
 
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
@@ -539,10 +545,6 @@ class AdrecsTarget(_Base):
 
     module: DatasetGetModule = adrecs_target
 
-    @staticmethod
-    def get_available_versions():
-        return adrecs_target.available_versions()
-
     @cached_property
     def view(self) -> _AdrecsTargetView:
         return _AdrecsTargetView(self)
@@ -551,32 +553,14 @@ class AdrecsTarget(_Base):
     def tables(self) -> _AdrecsTargetSourceTables:
         return _AdrecsTargetSourceTables(self)
 
-    @classmethod
-    def from_version(
-        cls,
-        version: str = "1.0",
-        root_dir: Path | str = f"{BASE_DIR}/adrecs_target",
-        force: bool = False,
-    ) -> "AdrecsTarget":
-        return cls._from_download_version(
-            version, root_dir, force, adrecs_target.ensure_raw_files
-        )
-
-    @classmethod
-    def from_latest(
-        cls, root_dir: Path | str = f"{BASE_DIR}/adrecs_target", force: bool = False
-    ) -> "AdrecsTarget":
-        return cls.from_version(adrecs_target.latest(), root_dir=root_dir, force=force)
-
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
 class Sider(_Base):
     """SIDER wrapper: download once, then read lazily.
 
-    SIDER's URLs are unversioned, so the release is pinned by content hash
-    (``fairfetched/get/manifests/sider.json``); a changed upstream file
-    raises on download. ``view`` holds the joined domain views ``drugs``,
-    ``side_effects``, ``frequencies``::
+    SIDER's URLs are unversioned; a download raises if its files differ from
+    ``fairfetched/get/checksums/sider.json``. ``view`` holds the joined domain views
+    ``drugs``, ``side_effects``, ``frequencies``::
 
         db = Sider.from_latest()
         db.view.frequencies.sink_parquet("sider_frequencies.parquet")
@@ -584,10 +568,6 @@ class Sider(_Base):
     """
 
     module: DatasetGetModule = sider
-
-    @staticmethod
-    def get_available_versions():
-        return sider.available_versions()
 
     @cached_property
     def view(self) -> _SiderView:
@@ -597,32 +577,15 @@ class Sider(_Base):
     def tables(self) -> _SiderSourceTables:
         return _SiderSourceTables(self)
 
-    @classmethod
-    def from_version(
-        cls,
-        version: str = "4.1",
-        root_dir: Path | str = f"{BASE_DIR}/sider",
-        force: bool = False,
-    ) -> "Sider":
-        return cls._from_download_version(
-            version, root_dir, force, sider.ensure_raw_files
-        )
-
-    @classmethod
-    def from_latest(
-        cls, root_dir: Path | str = f"{BASE_DIR}/sider", force: bool = False
-    ) -> "Sider":
-        return cls.from_version(sider.latest(), root_dir=root_dir, force=force)
-
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
 class Toxcast(_Base):
     """ToxCast (EPA invitrodb) wrapper: download once, then read lazily.
 
     The 7.5 GB summary zip is fetched whole; only its ``mc5-6`` table is kept
-    (as Parquet). Clowder file ids are not content pins, so the release is
-    pinned by hash (``fairfetched/get/manifests/toxcast.json``).
-    ``view`` holds ``compounds``, ``bioactivity``, ``targets``,
+    (as Parquet). A download raises if its files differ from
+    ``fairfetched/get/checksums/toxcast.json``.
+    ``view`` holds ``compounds``, ``bioactivity``, ``full``, ``targets``,
     ``assay_annotations``::
 
         db = Toxcast.from_latest()
@@ -644,10 +607,6 @@ class Toxcast(_Base):
 
     module: DatasetGetModule = toxcast
 
-    @staticmethod
-    def get_available_versions():
-        return toxcast.available_versions()
-
     @cached_property
     def view(self) -> _ToxcastView:
         return _ToxcastView(self)
@@ -656,33 +615,53 @@ class Toxcast(_Base):
     def tables(self) -> _ToxcastSourceTables:
         return _ToxcastSourceTables(self)
 
-    @classmethod
-    def demo(cls) -> "Toxcast":
-        """Tiny offline slice of ToxCast 4.3 (3 chemicals, 2 endpoints). See fairfetched.get._demo."""
-        return cls(
-            version="demo",
-            raw_paths={},
-            parquet_paths=_demo.parquets("toxcast"),
-            dir=_demo.DEMO_DIR / "toxcast",
-            module=cls.module,
-        )
 
-    @classmethod
-    def from_version(
-        cls,
-        version: str = "4.3",
-        root_dir: Path | str = f"{BASE_DIR}/toxcast",
-        force: bool = False,
-    ) -> "Toxcast":
-        return cls._from_download_version(
-            version, root_dir, force, toxcast.ensure_raw_files
-        )
+@dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
+class Gsrs(_Base):
+    """FDA/NCATS GSRS (UNII register) wrapper: download once, then read lazily.
 
-    @classmethod
-    def from_latest(
-        cls, root_dir: Path | str = f"{BASE_DIR}/toxcast", force: bool = False
-    ) -> "Toxcast":
-        return cls.from_version(toxcast.latest(), root_dir=root_dir, force=force)
+    ``tables.substance`` holds every field of the public dump, nested as in the
+    source. ``view`` holds the flat ``substances``, ``names`` and
+    ``relationships``::
+
+        db = Gsrs.from_latest()
+        names = db.view.names.collect()  # collect once, then look up many names
+        names.filter(name_lower="mk-3475")["chembl_id"]
+        db.view.relationships.filter(relationship="SALT/SOLVATE->PARENT")
+    """
+
+    module: DatasetGetModule = gsrs
+
+    @cached_property
+    def view(self) -> _GsrsView:
+        return _GsrsView(self)
+
+    @cached_property
+    def tables(self) -> _GsrsSourceTables:
+        return _GsrsSourceTables(self)
+
+
+@dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
+class Ncit(_Base):
+    """NCI Thesaurus wrapper: download once, then read lazily.
+
+    ``tables`` holds the whole OWL file as ``property`` and ``axiom``. ``view``
+    holds ``concepts`` and ``relationships`` for every concept, and ``names`` for
+    drug concepts only::
+
+        db = Ncit.from_latest()
+        db.view.names.filter(name_type="research_code").collect()
+    """
+
+    module: DatasetGetModule = ncit
+
+    @cached_property
+    def view(self) -> _NcitView:
+        return _NcitView(self)
+
+    @cached_property
+    def tables(self) -> _NcitSourceTables:
+        return _NcitSourceTables(self)
 
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
@@ -698,15 +677,11 @@ class Drugbank(_Base):
 
     ``view`` holds the flat ``drugs``, ``targets``, ``go_classifiers`` and
     ``interactions``; ``tables`` holds the four nested raw tables (``drug``,
-    ``biomolecule``, ``pathway``, ``drug_drug``). See
-    :mod:`fairfetched.get.drugbank` for the layout and how the XML is pinned.
+    ``biomolecule``, ``pathway``, ``drug_drug``), laid out as described in
+    :func:`fairfetched.get.drugbank.ensure_parquet_tables`.
     """
 
     module: DatasetGetModule = drugbank
-
-    @staticmethod
-    def get_available_versions():
-        return drugbank.available_versions()
 
     @cached_property
     def view(self) -> _DrugbankView:
@@ -717,62 +692,46 @@ class Drugbank(_Base):
         return _DrugbankSourceTables(self)
 
     @classmethod
-    def _build(
-        cls,
-        version: str,
-        root_dir: Path | str,
-        xml_path: Path | str | None = None,
-        force: bool = False,
-    ) -> "Drugbank":
-        dir = Path(root_dir) / version
-        raw_paths = drugbank.ensure_raw_files(
-            version, raw_dir=dir / "raw", xml_path=xml_path, force=force
-        )
-        parquet_paths = drugbank.ensure_parquet_tables(
-            raw_paths, table_dir=dir / "parquet", force=force
-        )
-        return cls(
-            version=version,
-            raw_paths=raw_paths,
-            parquet_paths=parquet_paths,
-            dir=dir,
-            module=cls.module,
-        )
-
-    @classmethod
     def from_xml(
         cls,
         xml_path: Path | str,
         version: str | None = None,
-        root_dir: Path | str = f"{BASE_DIR}/drugbank",
+        root_dir: Path | str | None = None,
         force: bool = False,
-    ) -> "Drugbank":
+    ) -> Self:
         """Register a licensed DrugBank XML/zip and build its Parquet tables.
         Without ``version``, the XML root's ``version`` attribute names the
         directory."""
         version = str(version) if version else drugbank.version_of(xml_path)
-        return cls._build(version, root_dir, xml_path=xml_path, force=force)
-
-    @classmethod
-    def from_version(
-        cls,
-        version: str,
-        root_dir: Path | str = f"{BASE_DIR}/drugbank",
-    ) -> "Drugbank":
-        """Reload an already-registered version; raises if it was never registered."""
-        return cls._build(str(version), root_dir)
+        raw_dir = cls._root(root_dir) / version / "raw"
+        drugbank.register(xml_path, version, raw_dir, force)
+        return cls.from_version(version, root_dir, force)
 
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
-class PubchemBioassay(_Base):
+class _PubchemBase(_Base):
+    @classmethod
+    def from_local_cache(cls, version: str, root_dir: Path | str | None = None) -> Self:
+        """Open a version that is on disk but no longer served by PubChem.
+        ``.checksum_source`` is ``"local"`` if PubChem's checksums were not recorded."""
+        raw_dir = cls._root(root_dir) / str(version) / "raw"
+        _pubchem.from_local_cache(
+            str(version), raw_dir, cls.module.source_urls(str(version))
+        )
+        return cls.from_version(version, root_dir)
+
+
+@dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
+class PubchemBioassay(_PubchemBase):
     """PubChem BioAssay wrapper: download once, then read lazily.
 
     PubChem serves its current build only, so the version is that build's date
-    and ``from_version`` reopens a snapshot already on disk
-    (``PubchemBioassay.local_versions()``). A snapshot is 3.2 GB to download and
+    and ``from_version`` reopens a version already on disk
+    (``PubchemBioassay.local_versions()``). Each version is 3.2 GB to download and
     2.7 GB as Parquet; conversion needs 18 GB of temp space.
 
-    ``view.bioactivity`` and ``view.assays`` leave out the assays deposited by
+    ``view`` holds ``bioactivity``, ``assays``, ``compounds`` and ``proteins``. The
+    first two leave out the assays deposited by
     ChEMBL and the ToxCast/Tox21 programme
     (``pubchem_bioassay.EXCLUDED_SOURCES``); ``tables`` keeps them::
 
@@ -804,43 +763,12 @@ class PubchemBioassay(_Base):
     def tables(self) -> _PubchemBioassaySourceTables:
         return _PubchemBioassaySourceTables(self)
 
-    @classmethod
-    def demo(cls) -> "PubchemBioassay":
-        """Tiny offline slice of the 20260929 snapshot (7 assays, 13
-        bioactivities). See fairfetched.get._demo."""
-        return cls(
-            version="demo",
-            raw_paths={},
-            parquet_paths=_demo.parquets("pubchem_bioassay"),
-            dir=_demo.DEMO_DIR / "pubchem_bioassay",
-            module=cls.module,
-        )
-
-    @classmethod
-    def from_version(
-        cls,
-        version: str,
-        root_dir: Path | str = f"{BASE_DIR}/pubchem_bioassay",
-        force: bool = False,
-    ) -> "PubchemBioassay":
-        return cls._from_download_version(
-            version, root_dir, force, pubchem_bioassay.ensure_raw_files
-        )
-
-    @classmethod
-    def from_latest(
-        cls, root_dir: Path | str = f"{BASE_DIR}/pubchem_bioassay", force: bool = False
-    ) -> "PubchemBioassay":
-        return cls.from_version(
-            pubchem_bioassay.latest(), root_dir=root_dir, force=force
-        )
-
 
 @dataclass(frozen=True, repr=False, eq=False)  # eq=False keeps _Base.__hash__
-class PubchemCompound(_Base):
+class PubchemCompound(_PubchemBase):
     """PubChem Compound wrapper: SMILES, InChI and InChIKey for every CID.
 
-    Versioned by build date like :class:`PubchemBioassay`. A snapshot is 8.9 GB
+    Versioned by build date like :class:`PubchemBioassay`. Each version is 8.9 GB
     to download and 8.4 GB as Parquet; conversion needs 24 GB of temp space.
 
     ``view.smiles`` and ``view.inchi`` are separate on purpose: join each onto
@@ -872,34 +800,3 @@ class PubchemCompound(_Base):
     @cached_property
     def tables(self) -> _PubchemCompoundSourceTables:
         return _PubchemCompoundSourceTables(self)
-
-    @classmethod
-    def demo(cls) -> "PubchemCompound":
-        """Tiny offline slice of the 20260927 snapshot (3 compounds, one without
-        an InChI row). See fairfetched.get._demo."""
-        return cls(
-            version="demo",
-            raw_paths={},
-            parquet_paths=_demo.parquets("pubchem_compound"),
-            dir=_demo.DEMO_DIR / "pubchem_compound",
-            module=cls.module,
-        )
-
-    @classmethod
-    def from_version(
-        cls,
-        version: str,
-        root_dir: Path | str = f"{BASE_DIR}/pubchem_compound",
-        force: bool = False,
-    ) -> "PubchemCompound":
-        return cls._from_download_version(
-            version, root_dir, force, pubchem_compound.ensure_raw_files
-        )
-
-    @classmethod
-    def from_latest(
-        cls, root_dir: Path | str = f"{BASE_DIR}/pubchem_compound", force: bool = False
-    ) -> "PubchemCompound":
-        return cls.from_version(
-            pubchem_compound.latest(), root_dir=root_dir, force=force
-        )

@@ -1,7 +1,21 @@
+*.*
+!*.*/
+!*.py
+!*.bib
+!*.yml
+!README.md
+!pyproject.toml
+!uv.lock
+!dev/output/chembl_table_status.csv
+!fairfetched/get/_demo/**/*.parquet
+!fairfetched/get/checksums/*.json
+!tests/reference/**
+
 .*
 !.gitignore
 !.python-version
 !.github*
+!.github/python-versions.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

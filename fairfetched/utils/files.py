@@ -1,3 +1,4 @@
+import gzip
 import logging as lg
 import re
 import tarfile
@@ -17,6 +18,17 @@ def file_suffix_from_url(url: str) -> str:
     if match_ is None:
         raise RuntimeError(f"Could not extract suffix from url: {url}")
     return match_.group(0)
+
+
+def is_complete_gzip(path: Path) -> bool:
+    """Whether ``path`` decompresses to the end; reads the whole file."""
+    try:
+        with gzip.open(path, "rb") as fh:
+            while fh.read(1 << 24):
+                pass
+    except (EOFError, gzip.BadGzipFile):
+        return False
+    return True
 
 
 def ensure_untarred_sqlite(tar_gz_path: str | Path) -> Path:

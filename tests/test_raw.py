@@ -98,14 +98,22 @@ class TestEnsureParquetTables:
         }
         assert pl.read_parquet(out["one"])["a"].to_list() == [1, 2]
 
-    def test_existing_unpinned_table_is_not_rewritten(self, raw, tmp_path):
+    def test_existing_unrecorded_table_is_not_rewritten(self, raw, tmp_path):
         out = raw_mod.ensure_parquet_tables(raw)
         (tmp_path / "parquet" / "_tables.json").unlink()
         out["one"].write_bytes(b"sentinel")
         raw_mod.ensure_parquet_tables(raw)
         assert out["one"].read_bytes() == b"sentinel"
 
-    def test_overwritten_pinned_table_raises(self, raw):
+    def test_force_rebuilds_from_a_changed_raw_file(self, raw):
+        out = raw_mod.ensure_parquet_tables(raw)
+        raw["one"].write_text("a\tb\n7\t8\n")
+        assert pl.read_parquet(raw_mod.ensure_parquet_tables(raw)["one"]).height == 2
+        assert raw_mod.ensure_parquet_tables(raw, force=True) == out
+        assert pl.read_parquet(out["one"]).rows() == [(7, 8)]
+        assert raw_mod.recorded_tables(out["one"].parent, hash_contents=True) == out
+
+    def test_overwritten_recorded_table_raises(self, raw):
         out = raw_mod.ensure_parquet_tables(raw)
         out["one"].write_bytes(b"sentinel")
         with pytest.raises(ValueError, match="different size"):
@@ -116,9 +124,9 @@ class TestEnsureParquetTables:
         data = bytearray(out["one"].read_bytes())
         data[len(data) // 2] ^= 0xFF
         out["one"].write_bytes(bytes(data))
-        assert raw_mod.read_manifest(out["one"].parent) == out  # sizes only
-        with pytest.raises(ValueError, match="differ from the release pinned"):
-            raw_mod.read_manifest(out["one"].parent, hash_contents=True)
+        assert raw_mod.recorded_tables(out["one"].parent) == out  # sizes only
+        with pytest.raises(ValueError, match="differ from _tables.json"):
+            raw_mod.recorded_tables(out["one"].parent, hash_contents=True)
 
     def test_truncated_sibling_of_missing_table_raises(self, raw):
         out = raw_mod.ensure_parquet_tables(raw)
@@ -127,7 +135,7 @@ class TestEnsureParquetTables:
         with pytest.raises(ValueError, match="different size"):
             raw_mod.ensure_parquet_tables(raw)
 
-    def test_subset_call_keeps_other_tables_pinned(self, raw):
+    def test_subset_call_keeps_other_tables_recorded(self, raw):
         out = raw_mod.ensure_parquet_tables(raw)
         out["two"].unlink()
         raw_mod.ensure_parquet_tables({"two": raw["two"]})
@@ -149,55 +157,62 @@ class TestEnsureParquetTables:
         assert not (tmp_path / "parquet" / "one.parquet").exists()
 
 
-class TestTablesManifest:
+class TestRecordedTables:
     def test_round_trip_with_directory_table(self, tmp_path):
         (tmp_path / "dd").mkdir()
         (tmp_path / "a.parquet").touch()
         tables = {"a": tmp_path / "a.parquet", "dd": tmp_path / "dd"}
-        raw_mod.write_manifest(tmp_path, tables)
+        raw_mod.record_tables(tmp_path, tables)
         assert json.loads((tmp_path / "_tables.json").read_text())["tables"] == {
             "a": "a.parquet",
             "dd": "dd",
         }
-        assert raw_mod.read_manifest(tmp_path) == tables
+        assert raw_mod.recorded_tables(tmp_path) == tables
 
-    def test_directory_table_pins_each_part_file(self, tmp_path):
+    def test_directory_table_records_each_part_file(self, tmp_path):
         d = tmp_path / "dd"
         d.mkdir()
         (d / "part-0.parquet").write_bytes(b"x")
-        raw_mod.write_manifest(tmp_path, {"dd": d})
+        raw_mod.record_tables(tmp_path, {"dd": d})
         assert list(json.loads((tmp_path / "_tables.json").read_text())["files"]) == [
             "dd/part-0.parquet"
         ]
         (d / "part-1.parquet").write_bytes(b"y")  # extra part => rebuild
-        assert raw_mod.read_manifest(tmp_path) is None
+        assert raw_mod.recorded_tables(tmp_path) is None
 
-    def test_none_without_manifest(self, tmp_path):
-        assert raw_mod.read_manifest(tmp_path) is None
+    def test_old_format_raises(self, tmp_path):
+        """Old format: no ``tables``; ``files`` keyed by table name."""
+        entry = {"filename": "drug.parquet", "bytes": 2, "sha256": "recorded"}
+        (tmp_path / "_tables.json").write_text(json.dumps({"files": {"drug": entry}}))
+        with pytest.raises(ValueError, match="older version: delete it"):
+            raw_mod.recorded_tables(tmp_path)
+
+    def test_none_when_nothing_is_recorded(self, tmp_path):
+        assert raw_mod.recorded_tables(tmp_path) is None
 
     def test_none_when_a_listed_table_is_missing(self, tmp_path):
         (tmp_path / "a.parquet").touch()
-        raw_mod.write_manifest(tmp_path, {"a": tmp_path / "a.parquet"})
+        raw_mod.record_tables(tmp_path, {"a": tmp_path / "a.parquet"})
         (tmp_path / "a.parquet").unlink()
-        assert raw_mod.read_manifest(tmp_path) is None
+        assert raw_mod.recorded_tables(tmp_path) is None
 
     def test_size_mismatch_raises_although_another_table_is_missing(self, tmp_path):
         for t in "ab":
             (tmp_path / f"{t}.parquet").write_bytes(b"xx")
         tables = {t: tmp_path / f"{t}.parquet" for t in "ab"}
-        raw_mod.write_manifest(tmp_path, tables)
+        raw_mod.record_tables(tmp_path, tables)
         tables["a"].unlink()
         tables["b"].write_bytes(b"x")
         with pytest.raises(ValueError, match="different size"):
-            raw_mod.read_manifest(tmp_path)
+            raw_mod.recorded_tables(tmp_path)
 
     def test_partial_returns_the_tables_still_present(self, tmp_path):
         for t in "ab":
             (tmp_path / f"{t}.parquet").touch()
         tables = {t: tmp_path / f"{t}.parquet" for t in "ab"}
-        raw_mod.write_manifest(tmp_path, tables)
+        raw_mod.record_tables(tmp_path, tables)
         tables["a"].unlink()
-        assert raw_mod.read_manifest(tmp_path, only_size_presence=True) == {
+        assert raw_mod.recorded_tables(tmp_path, only_size_presence=True) == {
             "b": tables["b"]
         }
-        assert raw_mod.read_manifest(tmp_path / "none", only_size_presence=True) == {}
+        assert raw_mod.recorded_tables(tmp_path / "none", only_size_presence=True) == {}

@@ -166,9 +166,9 @@ class TestChemblVersions:
 
     def test_version_formatter_normalizes_versions(self):
         """Version formatter should canonicalize version strings."""
-        assert chembl._format_version(24.1) == "24_1"
-        assert chembl._format_version(22) == "22"
-        assert chembl._format_version("24_1") == "24_1"
+        assert chembl.canonical_version(24.1) == "24_1"
+        assert chembl.canonical_version(22) == "22"
+        assert chembl.canonical_version("24_1") == "24_1"
 
     def test_version_to_url_format(self):
         """URLs should follow ChEMBL FTP structure."""
@@ -180,7 +180,7 @@ class TestChemblVersions:
     def test_version_formatter_invalid_type(self):
         """Version formatter should handle invalid types gracefully."""
         with pytest.raises(TypeError):
-            chembl._format_version([1, 2, 3])  # ty: ignore[invalid-argument-type]
+            chembl.canonical_version([1, 2, 3])  # ty: ignore[invalid-argument-type]
 
 
 # class TestChemblEnsureRaw:
@@ -784,26 +784,26 @@ class TestVersionFormatting:
 
     def test_version_formatter_float_input(self):
         """Float versions should be formatted correctly."""
-        assert chembl._format_version(24.1) == "24_1"
-        assert chembl._format_version(22.0) == "22"
-        assert chembl._format_version(1.5) == "01_5"
+        assert chembl.canonical_version(24.1) == "24_1"
+        assert chembl.canonical_version(22.0) == "22"
+        assert chembl.canonical_version(1.5) == "01_5"
 
     def test_version_formatter_string_input(self):
         """String versions should be preserved or normalized."""
-        assert chembl._format_version("24_1") == "24_1"
-        assert chembl._format_version("22") == "22"
-        assert chembl._format_version("24.1") == "24_1"
+        assert chembl.canonical_version("24_1") == "24_1"
+        assert chembl.canonical_version("22") == "22"
+        assert chembl.canonical_version("24.1") == "24_1"
 
     def test_version_formatter_integer_input(self):
         """Integer versions should be zero-padded."""
-        assert chembl._format_version(1) == "01"
-        assert chembl._format_version(9) == "09"
-        assert chembl._format_version(36) == "36"
+        assert chembl.canonical_version(1) == "01"
+        assert chembl.canonical_version(9) == "09"
+        assert chembl.canonical_version(36) == "36"
 
     def test_version_formatter_leading_zeros_stripped(self):
         """Leading zeros should be stripped before padding."""
-        assert chembl._format_version("024") == "24"
-        assert chembl._format_version("001") == "01"
+        assert chembl.canonical_version("024") == "24"
+        assert chembl.canonical_version("001") == "01"
 
 
 class TestCleaningTransformations:

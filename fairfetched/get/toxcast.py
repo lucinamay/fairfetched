@@ -9,12 +9,12 @@ from pathlib import Path
 import polars as pl
 import polars.selectors as cs
 
-from fairfetched.utils import BASE_DIR, ensure_url, manifest, raw
+from fairfetched.utils import BASE_DIR, checksums, ensure_known_version, raw
 
 _lg = lg.getLogger(__name__)
 
 TOXCAST_DIR = BASE_DIR / "toxcast"
-_MANIFEST_PATH = Path(__file__).parent / "manifests" / "toxcast.json"
+_CHECKSUMS_PATH = Path(__file__).parent / "checksums" / "toxcast.json"
 
 _BASE_URL = "https://clowder.edap-cluster.com/files/{}/blob"
 
@@ -65,40 +65,39 @@ def latest() -> str:
 
 
 def source_urls(version: str) -> dict[str, str]:
-    return {k: _BASE_URL.format(v) for k, v in _CLOWDER_FILES[str(version)].items()}
+    files = _CLOWDER_FILES[ensure_known_version(version, _CLOWDER_FILES)]
+    return {name: _BASE_URL.format(file_id) for name, file_id in files.items()}
 
 
-def write_manifest(version: str = "4.3") -> dict:
-    """Pin what Clowder serves now. Run by hand, then commit the manifest."""
+def update_checksums(version: str) -> dict:
+    """Make Clowder's current files the expected ones. Run by hand, then commit."""
     raw_paths = ensure_raw_files(version, force=True, verify=False)
-    return manifest.write(raw_paths, _MANIFEST_PATH, toxcast_version=version)
+    return checksums.write(raw_paths, _CHECKSUMS_PATH, toxcast_version=version)
 
 
 # -- fetch / consolidate / view ---------------------------------------------
 
 
 def ensure_raw_files(
-    version: str = "4.3",
+    version: str,
     raw_dir: Path | str | None = None,
     force: bool = False,
     verify: bool = True,
 ) -> dict[str, Path]:
     """Download the four xlsx files and the summary zip as
     ``<name>_v<version>.<ext>``; skip if present."""
-    raw_dir = Path(raw_dir or TOXCAST_DIR / version / "raw")
-    raw_paths = {
-        name: ensure_url(
-            url, raw_dir / f"{name}_v{version}{_SUFFIX.get(name, '.xlsx')}", force=force
-        )
-        for name, url in source_urls(version).items()
-    }
-    if verify:
-        manifest.verify(raw_paths, _MANIFEST_PATH)
-    return raw_paths
+    urls = source_urls(version)
+    return raw.ensure_raw_files(
+        urls,
+        Path(raw_dir or TOXCAST_DIR / str(version) / "raw"),
+        force,
+        filenames={n: f"{n}_v{version}{_SUFFIX.get(n, '.xlsx')}" for n in urls},
+        checksums_path=_CHECKSUMS_PATH if verify else None,
+    )
 
 
 def ensure_parquet_tables(
-    raw_paths: dict[str, Path], table_dir: Path | str | None = None
+    raw_paths: dict[str, Path], table_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
     """Consolidate each raw file into a Parquet table, untouched. The summary
     zip yields ``mc5_mc6`` from its ``mc5-6`` member, extracted to system temp;
@@ -106,6 +105,7 @@ def ensure_parquet_tables(
     return raw.ensure_parquet_tables(
         raw_paths,
         table_dir,
+        force,
         scan_kwargs={
             "assay_annotations": {"sheet_name": "annotations_combined"},
             # R's NA literal; without it numeric model-fit columns read as String.
@@ -175,7 +175,7 @@ def help() -> None:
 
 
 if __name__ == "__main__":
-    written = write_manifest()
+    written = update_checksums(latest())
     for name, entry in written["files"].items():
         print(f"{name:22} {entry['bytes']:>14,} B  {entry['sha256'][:16]}..")
-    print(f"\nwrote {_MANIFEST_PATH}")
+    print(f"\nwrote {_CHECKSUMS_PATH}")

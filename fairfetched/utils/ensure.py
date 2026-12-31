@@ -3,6 +3,7 @@ import logging as lg
 import shutil
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -32,8 +33,28 @@ def check_disk_space(directory: Path, nbytes: int, what: str) -> None:
         )
 
 
-def ensure_url(url: str, path: Path | str, force: bool = False) -> Path:
-    """Downloads url to path if not already existing. Makes path dirs if not existing"""
+def read_url(url: str) -> str:
+    """Text of a small page or listing; use :func:`ensure_url` to download a file."""
+    with urllib.request.urlopen(url) as resp:
+        return resp.read().decode()
+
+
+def ensure_known_version(version: object, available: Iterable[str]) -> str:
+    """``version`` as a string; raises if it is not ``available``."""
+    available = tuple(available)
+    if str(version) not in available:
+        raise ValueError(f"unknown version {version!r}; available: {available}")
+    return str(version)
+
+
+def ensure_url(
+    url: str,
+    path: Path | str,
+    force: bool = False,
+    check: Callable[[Path], None] | None = None,
+) -> Path:
+    """Downloads url to path if not already existing. Makes path dirs if not existing.
+    ``check`` raises if the new file is bad, before it replaces an existing one."""
     if isinstance(path, str):
         path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +95,12 @@ def ensure_url(url: str, path: Path | str, force: bool = False) -> Path:
             raise OSError(
                 f"download of {url} ended after {received} bytes; expected {total} bytes"
             )
+        if check is not None:
+            try:
+                check(part)
+            except Exception:
+                part.unlink()
+                raise
         part.replace(path)
     _lg.info(f"Downloaded {url} to {path} on {datetime.now()}")  # ruff: ignore[DTZ005]
     return path

@@ -211,7 +211,7 @@ class TestTrack:
         assert captured.err == ""
 
 
-class TestChemblTablesManifest:
+class TestChemblRecordedTables:
     @pytest.fixture
     def raw_paths(self, sample_sqlite_db, temp_dir):
         archive = temp_dir / "sql_db.tar.gz"
@@ -224,9 +224,9 @@ class TestChemblTablesManifest:
         out = chembl.ensure_parquet_tables(raw_paths, temp_dir / "pq")
         assert list(out) == ["test_table"] and out["test_table"].is_file()
         assert not (temp_dir / "chembl_test.db").exists()
-        pinned = json.loads((temp_dir / "pq" / "_tables.json").read_text())
-        assert pinned["tables"] == {"test_table": "test_table.parquet"}
-        assert list(pinned["files"]) == ["test_table.parquet"]
+        recorded = json.loads((temp_dir / "pq" / "_tables.json").read_text())
+        assert recorded["tables"] == {"test_table": "test_table.parquet"}
+        assert list(recorded["files"]) == ["test_table.parquet"]
 
     def test_reload_needs_neither_archive_nor_db(self, raw_paths, temp_dir):
         first = chembl.ensure_parquet_tables(raw_paths, temp_dir / "pq")
@@ -240,7 +240,7 @@ class TestChemblTablesManifest:
             "test_table"
         ].is_file()
 
-    def test_interrupted_run_writes_no_manifest(self, raw_paths, temp_dir):
+    def test_interrupted_run_records_no_tables(self, raw_paths, temp_dir):
         with (
             mock.patch.object(
                 chembl, "ensure_sqlite_db_to_parquets", side_effect=RuntimeError

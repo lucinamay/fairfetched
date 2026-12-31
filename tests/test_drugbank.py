@@ -1,4 +1,4 @@
-"""DrugBank source: offline checks on register/pin, the streaming XML parse and
+"""DrugBank source: offline checks on registering, the streaming XML parse and
 the joins. No download. The XML fixture is invented (DrugBank is licensed); it
 only has to exercise the schema paths the parser walks."""
 
@@ -58,6 +58,13 @@ _XML = """<?xml version="1.0" encoding="UTF-8"?>
         <level code="X">FAKE ORGANS</level>
       </atc-code>
     </atc-codes>
+    <ahfs-codes>
+      <ahfs-code>00:00.01</ahfs-code>
+      <ahfs-code>00:00.02</ahfs-code>
+    </ahfs-codes>
+    <products>
+      <product><name>Fakebrand</name><ndc-id>FAKE_NDC</ndc-id></product>
+    </products>
     <categories>
       <category><category>Fake Agents</category><mesh-id>D000000</mesh-id></category>
     </categories>
@@ -204,11 +211,11 @@ def parquet_paths(tmp_path: Path, raw_paths: dict[str, Path]) -> dict[str, Path]
 
 
 class TestRegister:
-    def test_gzip_and_manifest_written(self, raw_paths):
+    def test_gzip_and_checksum_written(self, raw_paths):
         gz = raw_paths["full_database"]
         assert gz.suffix == ".gz"
         assert gzip.decompress(gz.read_bytes()) == _XML.encode()  # byte-identical
-        m = json.loads((gz.parent / "_manifest.json").read_text())
+        m = json.loads((gz.parent / "_checksums.json").read_text())
         assert m["version"] == "5.1.13"
         assert (
             m["files"]["full_database"]["sha256"]
@@ -268,7 +275,7 @@ class TestRegister:
     def test_version_read_from_xml_root(self, tmp_path, xml_file):
         assert drugbank.version_of(xml_file) == "5.1"  # <drugbank version="5.1">
         out = drugbank.register(xml_file, raw_dir=tmp_path / "raw")  # version=None
-        m = json.loads((out["full_database"].parent / "_manifest.json").read_text())
+        m = json.loads((out["full_database"].parent / "_checksums.json").read_text())
         assert m["version"] == "5.1"
 
     def test_version_missing_from_xml_root_raises(self, tmp_path):
@@ -306,6 +313,11 @@ class TestParse:
         assert row["atc-codes"][0]["@code"] == "X01XX99"
         assert [lv["@code"] for lv in row["atc-codes"][0]["level"]] == ["X01XX", "X"]
         assert [p["kind"] for p in row["calculated-properties"]] == ["logP"]
+
+    def test_fields_empty_in_the_5_1_export_are_kept_when_filled(self, parquet_paths):
+        row = _drug(parquet_paths, "DB90001")
+        assert row["ahfs-codes"] == ["00:00.01", "00:00.02"]
+        assert row["products"][0]["ndc-id"] == "FAKE_NDC"
 
     def test_salt_keeps_its_own_primary_id(self, parquet_paths):
         # <salt> carries a second <drugbank-id primary="true">; it is not the drug's
@@ -379,7 +391,7 @@ class TestParse:
         again = drugbank.ensure_parquet_tables(raw_paths, tmp_path / "pq")
         assert {t: p.stat().st_mtime_ns for t, p in again.items()} == mtimes
 
-    def test_rebuild_drops_manifest_before_swapping_tables(
+    def test_rebuild_drops_the_record_before_swapping_tables(
         self, tmp_path, raw_paths, monkeypatch
     ):
         pq = tmp_path / "pq"
@@ -389,7 +401,7 @@ class TestParse:
         def interrupted(*args):
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(drugbank.raw, "write_manifest", interrupted)
+        monkeypatch.setattr(drugbank.raw, "record_tables", interrupted)
         with pytest.raises(KeyboardInterrupt):
             drugbank.ensure_parquet_tables(raw_paths, pq)
         assert not (pq / "_tables.json").exists()

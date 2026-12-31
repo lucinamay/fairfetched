@@ -1,18 +1,6 @@
-"""SIDER (Side Effect Resource) source: drug -> adverse-reaction pairs, with
-label-extracted frequencies.
-
-SIDER's download URLs carry no version and always serve whatever is
-current, so there is nothing in the URL to pin a release. ``manifests/sider.json``
-is the pin instead (via :mod:`fairfetched.utils.manifest`): download raises if a
-file's sha256 no longer matches, which means upstream moved and every count
-derived from SIDER has to be rechecked. Regenerate it with
-``python -m fairfetched.get.sider`` and commit the result.
-
-Prefer the ``dataset.Sider`` wrapper; standalone use::
-
-    raw = ensure_raw_files("4.1")
-    tables = ensure_parquet_tables(raw)
-    build_views(tables)["side_effects"].sink_parquet("sider_side_effects.parquet")
+"""SIDER (Side Effect Resource). Its URLs carry no version, so a download raises if its
+files differ from ``checksums/sider.json``. If SIDER changed them, recheck every count
+derived from them, run ``python -m fairfetched.get.sider`` and commit the result.
 """
 
 import logging as lg
@@ -21,12 +9,13 @@ from pathlib import Path
 
 import polars as pl
 
-from fairfetched.utils import BASE_DIR, ensure_url, manifest, raw
+from fairfetched.utils import BASE_DIR, checksums, ensure_known_version, raw
+from fairfetched.utils.polars import null_empty_strings
 
 _lg = lg.getLogger(__name__)
 
 SIDER_DIR = BASE_DIR / "sider"
-_MANIFEST_PATH = Path(__file__).parent / "manifests" / "sider.json"
+_CHECKSUMS_PATH = Path(__file__).parent / "checksums" / "sider.json"
 
 _BASE_URL = "https://sideeffects.embl.de/media/download/"
 
@@ -80,40 +69,35 @@ def latest() -> str:
 
 
 def source_urls(version: str) -> dict[str, str]:
-    return SIDER_VERSIONS[str(version)]
+    return SIDER_VERSIONS[ensure_known_version(version, SIDER_VERSIONS)]
 
 
-def write_manifest(version: str = "4.1") -> dict:
-    """Pin whatever SIDER currently serves (:mod:`fairfetched.utils.manifest`);
-    SIDER's URLs carry no version. Run by hand, then commit ``manifests/sider.json``."""
+def update_checksums(version: str) -> dict:
+    """Make SIDER's current files the expected ones. Run by hand, then commit."""
     raw_paths = ensure_raw_files(version, force=True, verify=False)
-    return manifest.write(raw_paths, _MANIFEST_PATH, sider_version=version)
+    return checksums.write(raw_paths, _CHECKSUMS_PATH, sider_version=version)
 
 
 # -- fetch / consolidate / view ---------------------------------------------
 
 
 def ensure_raw_files(
-    version: str = "4.1",
+    version: str,
     raw_dir: Path | str | None = None,
     force: bool = False,
     verify: bool = True,
 ) -> dict[str, Path]:
     """Download each raw file under its original name; skip if already present."""
-    if raw_dir is None:
-        raw_dir = SIDER_DIR / version / "raw"
-    raw_dir = Path(raw_dir)
-    raw_paths = {
-        name: ensure_url(url, raw_dir / url.split("/")[-1], force=force)
-        for name, url in source_urls(version).items()
-    }
-    if verify:
-        manifest.verify(raw_paths, _MANIFEST_PATH)
-    return raw_paths
+    return raw.ensure_raw_files(
+        source_urls(version),
+        Path(raw_dir or SIDER_DIR / str(version) / "raw"),
+        force,
+        checksums_path=_CHECKSUMS_PATH if verify else None,
+    )
 
 
 def ensure_parquet_tables(
-    raw_paths: dict[str, Path], table_dir: Path | str | None = None
+    raw_paths: dict[str, Path], table_dir: Path | str | None = None, force: bool = False
 ) -> dict[str, Path]:
     """Consolidate each raw file into a Parquet table, untouched: README columns,
     original values. Cleaning happens later, on scan."""
@@ -127,7 +111,7 @@ def ensure_parquet_tables(
         }
         for name, cols in _COLUMNS.items()
     }
-    return raw.ensure_parquet_tables(raw_paths, table_dir, scan_kwargs)
+    return raw.ensure_parquet_tables(raw_paths, table_dir, force, scan_kwargs)
 
 
 def stitch_id_to_cid(stitch_id: pl.Expr) -> pl.Expr:
@@ -143,7 +127,7 @@ def _clean(lf: pl.LazyFrame) -> pl.LazyFrame:
     """Null SIDER's empty-string placeholder; add ``pubchem_cid`` next to any
     STITCH id column. Applied lazily on scan, never written to Parquet."""
     cols = lf.collect_schema().names()
-    lf = lf.with_columns(pl.col(pl.String).replace({"": None}))
+    lf = lf.pipe(null_empty_strings)
     if "stitch_flat" in cols:
         lf = lf.with_columns(pubchem_cid=stitch_id_to_cid(pl.col("stitch_flat")))
     return lf
@@ -175,7 +159,7 @@ def help() -> None:
 
 
 if __name__ == "__main__":
-    written = write_manifest()
+    written = update_checksums(latest())
     for name, entry in written["files"].items():
         print(f"{name:14} {entry['bytes']:>12,} B  {entry['sha256'][:16]}..")
-    print(f"\nwrote {_MANIFEST_PATH}")
+    print(f"\nwrote {_CHECKSUMS_PATH}")
